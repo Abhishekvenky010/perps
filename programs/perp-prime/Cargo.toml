@@ -1,0 +1,25 @@
+[package]
+name = "perp-prime"
+version = "0.1.0"
+description = "Created with Anchor"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "perp_prime"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+
+[dependencies]
+anchor-lang = {version = "0.32.1", features = ["init-if-needed"]}
+anchor-spl = "0.32.1"
+bytemuck = "1.14"
+pyth-solana-receiver-sdk = "1.2.0"
+

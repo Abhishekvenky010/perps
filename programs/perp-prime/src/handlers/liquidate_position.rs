@@ -1,0 +1,229 @@
+use anchor_lang::prelude::*;
+use anchor_spl::token_interface::{
+    transfer_checked, Mint, TokenAccount, TokenInterface, TransferChecked,
+};
+
+use crate::oracle;
+use crate::risk;
+use crate::{error::ErrorCode, GlobalConfig, Market, PositionStatus, UserAccount, UserPosition};
+
+/// Share of the liquidation penalty paid to the keeper that cranks it.
+pub const KEEPER_SHARE_BPS: u64 = 5_000;
+
+#[derive(Accounts)]
+pub struct LiquidatePosition<'info> {
+    #[account(mut)]
+    pub liquidator: Signer<'info>,
+
+    /// The trader whose position is being liquidated.
+    /// CHECK: only used as a seed for the user PDAs.
+    pub user: UncheckedAccount<'info>,
+
+    #[account(
+        mut,
+        seeds = [b"user_account", user.key().as_ref()],
+        bump = user_account.bump,
+    )]
+    pub user_account: Account<'info, UserAccount>,
+
+    #[account(
+        mut,
+        seeds = [
+            b"user_position",
+            user.key().as_ref(),
+            market.key().as_ref()
+        ],
+        bump = user_position.bump,
+        constraint = user_position.owner == user.key() @ ErrorCode::InvalidOwner,
+    )]
+    pub user_position: Account<'info, UserPosition>,
+
+    #[account(
+        mut,
+        seeds = [
+            b"market",
+            base_mint.key().as_ref(),
+            quote_mint.key().as_ref(),
+        ],
+        bump = market.market_bump,
+    )]
+    pub market: Account<'info, Market>,
+
+    #[account(
+        seeds = [b"config"],
+        bump = config.config_bump,
+    )]
+    pub config: Account<'info, GlobalConfig>,
+
+    #[account(address = market.base_mint @ ErrorCode::MintMismatch)]
+    pub base_mint: InterfaceAccount<'info, Mint>,
+
+    #[account(
+        address = config.vault_mint @ ErrorCode::VaultMintMismatch,
+    )]
+    pub quote_mint: InterfaceAccount<'info, Mint>,
+
+    /// CHECK: validated in `oracle::read_price` against the Pyth program owners.
+    pub price_update: UncheckedAccount<'info>,
+
+    #[account(
+        mut,
+        address = config.insurance_fund @ ErrorCode::IncorrectVault,
+    )]
+    pub insurance_fund: InterfaceAccount<'info, TokenAccount>,
+
+    /// Protocol vault that pays out the keeper bounty and the fund share.
+    #[account(
+        mut,
+        address = config.vault @ ErrorCode::IncorrectVault,
+    )]
+    pub vault: InterfaceAccount<'info, TokenAccount>,
+
+    /// Keeper's quote-token account; receives the liquidation bounty.
+    #[account(
+        mut,
+        associated_token::authority = liquidator,
+        associated_token::mint = quote_mint,
+    )]
+    pub liquidator_token_account: InterfaceAccount<'info, TokenAccount>,
+
+    pub token_program: Interface<'info, TokenInterface>,
+}
+
+pub fn liquidate_position(ctx: Context<LiquidatePosition>) -> Result<()> {
+    let market = &mut ctx.accounts.market;
+    let position = &mut ctx.accounts.user_position;
+    let user_account = &mut ctx.accounts.user_account;
+
+    require!(position.quantity != 0, ErrorCode::NothingToClose);
+    require_keys_eq!(
+        user_account.owner,
+        ctx.accounts.user.key(),
+        ErrorCode::InvalidOwner
+    );
+
+    let mark = oracle::read_price(
+        &ctx.accounts.price_update.to_account_info(),
+        market.oracle_price_feed.to_bytes(),
+    )?;
+    market.last_oracle_price = mark;
+
+    let notional = risk::notional(position.quantity, mark)?;
+    let pnl = risk::unrealized_pnl(position.quantity, position.avg_entry_price, mark)?;
+
+    require!(
+        risk::is_liquidatable(
+            position.collateral,
+            position.quantity,
+            position.avg_entry_price,
+            mark,
+            market.maintainence_margin,
+        )?,
+        ErrorCode::PositionHealthy
+    );
+
+    // Realise at the oracle mark. Isolated margin means the trader can lose at
+    // most the margin posted on this position.
+    let equity = risk::equity(position.collateral, pnl)?;
+    let equity_capped: u64 = if equity > 0 { equity as u64 } else { 0 };
+
+    let fee = risk::liquidation_fee(notional, ctx.accounts.config.liquidation_fee_rate as u64)?;
+    let fee_taken = (fee.max(0) as u64)
+        .min(equity_capped)
+        .min(ctx.accounts.vault.amount);
+    let keeper_fee = (fee_taken as u128)
+        .checked_mul(KEEPER_SHARE_BPS as u128)
+        .ok_or(error!(ErrorCode::MultiplicationError))?
+        .checked_div(risk::BPS_DENOMINATOR as u128)
+        .ok_or(error!(ErrorCode::DivisonUnderFlow))? as u64;
+    let insurance_fee = fee_taken.saturating_sub(keeper_fee);
+    let returned = equity_capped - fee_taken;
+
+    let released_collateral = position.collateral;
+
+    let config_seeds: &[&[u8]] = &[b"config", &[ctx.accounts.config.config_bump]];
+    let signer: &[&[&[u8]]] = &[config_seeds];
+
+    // Pay the keeper first, then the insurance fund.
+    if keeper_fee > 0 {
+        let cpi_accounts = TransferChecked {
+            from: ctx.accounts.vault.to_account_info(),
+            mint: ctx.accounts.quote_mint.to_account_info(),
+            to: ctx.accounts.liquidator_token_account.to_account_info(),
+            authority: ctx.accounts.config.to_account_info(),
+        };
+        transfer_checked(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                cpi_accounts,
+                signer,
+            ),
+            keeper_fee,
+            ctx.accounts.quote_mint.decimals,
+        )?;
+    }
+
+    if insurance_fee > 0 {
+        let cpi_accounts = TransferChecked {
+            from: ctx.accounts.vault.to_account_info(),
+            mint: ctx.accounts.quote_mint.to_account_info(),
+            to: ctx.accounts.insurance_fund.to_account_info(),
+            authority: ctx.accounts.config.to_account_info(),
+        };
+        transfer_checked(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                cpi_accounts,
+                signer,
+            ),
+            insurance_fee,
+            ctx.accounts.quote_mint.decimals,
+        )?;
+    }
+
+    // Accounting: the position's margin leaves `total_collateral`, whatever the
+    // trader keeps (after fees) becomes spendable.
+    user_account.total_collateral = user_account
+        .total_collateral
+        .checked_sub(released_collateral)
+        .ok_or(error!(ErrorCode::SubtractionUnderFlow))?
+        .checked_add(returned)
+        .ok_or(error!(ErrorCode::AdditionOverflow))?;
+    user_account.available_collateral = user_account
+        .available_collateral
+        .checked_add(returned)
+        .ok_or(error!(ErrorCode::AdditionOverflow))?;
+
+    position.quantity = 0;
+    position.collateral = 0;
+    position.avg_entry_price = 0;
+    position.status = PositionStatus::Active;
+    position.last_cumulative_funding_rate = market.cummulative_funding_rate;
+
+    emit!(PositionLiquidated {
+        market: market.key(),
+        owner: user_account.owner,
+        liquidator: ctx.accounts.liquidator.key(),
+        mark_price: mark,
+        notional: notional as u64,
+        pnl: pnl as i64,
+        keeper_fee,
+        insurance_fee,
+        returned,
+    });
+
+    Ok(())
+}
+
+#[event]
+pub struct PositionLiquidated {
+    pub market: Pubkey,
+    pub owner: Pubkey,
+    pub liquidator: Pubkey,
+    pub mark_price: u64,
+    pub notional: u64,
+    pub pnl: i64,
+    pub keeper_fee: u64,
+    pub insurance_fee: u64,
+    pub returned: u64,
+}
