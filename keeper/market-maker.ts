@@ -156,105 +156,111 @@ async function main() {
     `quoting ${(SIZE / ONE).toFixed(0)} SOL/side @ ${LEVERAGE}x, ±${SPREAD_BPS}bps`
   );
 
-  for (;;) {
-    try {
-      const px = await fetchPythPrice(connection, FEED);
-      const age = Math.floor(Date.now() / 1000) - px.publishTime;
-      if (age > 55) {
-        log(`oracle stale (${age}s) — waiting for keeper`);
-        await sleep(3000);
-        continue;
-      }
+  const tick = async () => {
+    const px = await fetchPythPrice(connection, FEED);
+    const age = Math.floor(Date.now() / 1000) - px.publishTime;
+    if (age > 55) {
+      log(`oracle stale (${age}s) — waiting for keeper`);
+      await sleep(3000);
+      return;
+    }
 
-      const ooInfo = await connection.getAccountInfo(openOrders);
-      if (!ooInfo) throw new Error("open orders account missing");
-      const orders = decodeOrders(ooInfo.data);
+    const ooInfo = await connection.getAccountInfo(openOrders);
+    if (!ooInfo) throw new Error("open orders account missing");
+    const orders = decodeOrders(ooInfo.data);
 
-      // Cancel quotes that drifted, or that have been mostly filled. Keeping
-      // the top of book at a predictable size is what makes the demo feel
-      // liquid instead of slowly draining to dust.
-      const canceled = new Set<number>();
-      const minSize = SIZE * 0.4;
-      for (const o of orders) {
-        if (o.status !== 2) continue; // only resting orders can be cancelled
-        const drift = Math.abs(o.price / PRICE_SCALE - px.price) / px.price;
-        const thin = o.quantity < minSize;
-        if (drift > (SPREAD_BPS * 8) / 10_000 || thin) {
-          await program.methods
-            .cancelOrder(new anchor.BN(o.clientOrderId))
-            .accounts({
-              user: mm.publicKey,
-              market: MARKET,
-              requestQueue: REQUEST_QUEUE,
-              userGlobalAccount: userAccount,
-              openOrdersAccount: openOrders,
-            })
-            .signers([mm])
-            .rpc();
-          canceled.add(o.clientOrderId);
-          log(
-            `cancel ${o.side} @ $${(o.price / PRICE_SCALE).toFixed(2)}${
-              thin ? " (filled)" : " (drift)"
-            }`
-          );
-        }
-      }
-
-      // Let the crank clear cancelled slots before placing replacements.
-      // Quoting immediately can leave both the old and new order resting (and
-      // sometimes trips OrderAlreadyProcessed when a fill wins the race).
-      if (canceled.size > 0) {
-        await sleep(3500);
-        continue;
-      }
-
-      const active = orders;
-      const restingBids = active.filter((o) => o.side === "bid").length;
-      const restingAsks = active.filter((o) => o.side === "ask").length;
-
-      const quote = async (side: "bid" | "ask", level: number) => {
-        const { bps, size } = LEVELS[level];
-        const factor = side === "bid" ? 1 - bps / 10_000 : 1 + bps / 10_000;
-        // Work at the program's 1e9 price scale, otherwise floor/ceil would
-        // round to whole dollars.
-        const scaled = px.price * PRICE_SCALE * factor;
-        const limit = side === "bid" ? Math.floor(scaled) : Math.ceil(scaled);
-        const margin = Math.ceil((size * px.price) / LEVERAGE);
+    // Cancel quotes that drifted, or that have been mostly filled. Keeping
+    // the top of book at a predictable size is what makes the demo feel
+    // liquid instead of slowly draining to dust.
+    const canceled = new Set<number>();
+    const minSize = SIZE * 0.4;
+    for (const o of orders) {
+      if (o.status !== 2) continue; // only resting orders can be cancelled
+      const drift = Math.abs(o.price / PRICE_SCALE - px.price) / px.price;
+      const thin = o.quantity < minSize;
+      if (drift > (SPREAD_BPS * 8) / 10_000 || thin) {
         await program.methods
-          .placePerpOrder(
-            "SOL-PERP",
-            new anchor.BN(limit),
-            new anchor.BN(Math.round(size)),
-            { [side]: {} } as any,
-            { [side === "bid" ? "long" : "short"]: {} } as any,
-            new anchor.BN(margin),
-            { limitOrder: {} } as any,
-            new anchor.BN(Math.floor(Math.random() * 1e9))
-          )
+          .cancelOrder(new anchor.BN(o.clientOrderId))
           .accounts({
-            owner: mm.publicKey,
-            config: CONFIG,
-            quoteMint: QUOTE_MINT,
-            baseMint: BASE_MINT,
+            user: mm.publicKey,
             market: MARKET,
-            userAccount,
-            userPosition: pda.userPosition(mm.publicKey, MARKET),
-            openOrdersAccount: openOrders,
             requestQueue: REQUEST_QUEUE,
-            priceUpdate: FEED,
-            systemProgram: anchor.web3.SystemProgram.programId,
+            userGlobalAccount: userAccount,
+            openOrdersAccount: openOrders,
           })
           .signers([mm])
           .rpc();
-        log(`quote ${side} L${level} @ $${(limit / PRICE_SCALE).toFixed(2)}`);
-      };
+        canceled.add(o.clientOrderId);
+        log(
+          `cancel ${o.side} @ $${(o.price / PRICE_SCALE).toFixed(2)}${
+            thin ? " (filled)" : " (drift)"
+          }`
+        );
+      }
+    }
 
-      for (let level = restingBids; level < LEVELS.length; level++) {
-        await quote("bid", level);
-      }
-      for (let level = restingAsks; level < LEVELS.length; level++) {
-        await quote("ask", level);
-      }
+    // Let the crank clear cancelled slots before placing replacements.
+    // Quoting immediately can leave both the old and new order resting (and
+    // sometimes trips OrderAlreadyProcessed when a fill wins the race).
+    if (canceled.size > 0) {
+      await sleep(3500);
+      return;
+    }
+
+    const active = orders;
+    const restingBids = active.filter((o) => o.side === "bid").length;
+    const restingAsks = active.filter((o) => o.side === "ask").length;
+
+    const quote = async (side: "bid" | "ask", level: number) => {
+      const { bps, size } = LEVELS[level];
+      const factor = side === "bid" ? 1 - bps / 10_000 : 1 + bps / 10_000;
+      // Work at the program's 1e9 price scale, otherwise floor/ceil would
+      // round to whole dollars.
+      const scaled = px.price * PRICE_SCALE * factor;
+      const limit = side === "bid" ? Math.floor(scaled) : Math.ceil(scaled);
+      const margin = Math.ceil((size * px.price) / LEVERAGE);
+      await program.methods
+        .placePerpOrder(
+          "SOL-PERP",
+          new anchor.BN(limit),
+          new anchor.BN(Math.round(size)),
+          { [side]: {} } as any,
+          { [side === "bid" ? "long" : "short"]: {} } as any,
+          new anchor.BN(margin),
+          { limitOrder: {} } as any,
+          new anchor.BN(Math.floor(Math.random() * 1e9))
+        )
+        .accounts({
+          owner: mm.publicKey,
+          config: CONFIG,
+          quoteMint: QUOTE_MINT,
+          baseMint: BASE_MINT,
+          market: MARKET,
+          userAccount,
+          userPosition: pda.userPosition(mm.publicKey, MARKET),
+          openOrdersAccount: openOrders,
+          requestQueue: REQUEST_QUEUE,
+          priceUpdate: FEED,
+          systemProgram: anchor.web3.SystemProgram.programId,
+        })
+        .signers([mm])
+        .rpc();
+      log(`quote ${side} L${level} @ $${(limit / PRICE_SCALE).toFixed(2)}`);
+    };
+
+    for (let level = restingBids; level < LEVELS.length; level++) {
+      await quote("bid", level);
+    }
+    for (let level = restingAsks; level < LEVELS.length; level++) {
+      await quote("ask", level);
+    }
+  };
+
+  // A websocket confirmation can wedge forever on a flaky endpoint; bound each
+  // tick so the maker always comes back and re-quotes the book.
+  for (;;) {
+    try {
+      await withTimeout(tick(), 90_000, "tick");
     } catch (e: any) {
       log("tick failed:", e?.logs?.slice(-1) ?? e?.message ?? e);
     }
@@ -263,6 +269,19 @@ async function main() {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function withTimeout<T>(p: Promise<T>, ms: number, label: string) {
+  return Promise.race([
+    p,
+    new Promise<T>((_, reject) => {
+      const t = setTimeout(
+        () => reject(new Error(`${label} timed out after ${ms / 1000}s`)),
+        ms
+      );
+      (t as any).unref?.();
+    }),
+  ]);
+}
 
 main().catch((e) => {
   console.error(e);
