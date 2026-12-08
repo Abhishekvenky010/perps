@@ -89,6 +89,125 @@ export function getProgram(wallet?: WalletLike | null): any {
   return new Program(idl as any, { connection } as any);
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const isBlockhashError = (e: any) =>
+  /Blockhash not found/i.test(e?.message ?? String(e ?? ""));
+
+/** Retry an Anchor .rpc() only on blockhash expiry/node-skew errors. */
+async function rpcWithRetry<T>(run: () => Promise<T>): Promise<T> {
+  let lastErr: unknown;
+  for (let i = 0; i < 3; i++) {
+    try {
+      return await run();
+    } catch (e: any) {
+      lastErr = e;
+      if (!isBlockhashError(e)) throw e;
+      await sleep(700);
+    }
+  }
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error("Blockhash not found — please try again");
+}
+
+/**
+ * Resilient single-tx send for order placement.
+ *
+ * Anchor's .rpc() fetches a blockhash, simulates (slow), then opens the
+ * wallet popup — if the user pauses to read the request, or the RPC load
+ * balancer routes the send to a node that never saw that blockhash, the
+ * send dies with "Blockhash not found". Here we instead: fetch a FRESH
+ * blockhash immediately before signing, preflight-simulate on it (fast,
+ * unsigned) so program errors surface before the popup, sign, then send
+ * with skipPreflight and poll status. BlockhashNotFound at send stage
+ * retries the whole cycle with a new blockhash (safe: nothing landed).
+ */
+async function sendSignedTx(
+  wallet: WalletLike,
+  buildTx: () => Promise<Transaction>
+): Promise<string> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const tx = await buildTx();
+    const { blockhash, lastValidBlockHeight } =
+      await connection.getLatestBlockhash("confirmed");
+    tx.feePayer = wallet.publicKey;
+    tx.recentBlockhash = blockhash;
+
+    try {
+      // web3 v1.98: second arg is signers, not a config object. Unsigned
+      // simulation (no signers) verifies fine and refreshes the blockhash.
+      const sim: any = await connection.simulateTransaction(tx);
+      if (sim.value?.err) {
+        const logs: string[] = sim.value.logs ?? [];
+        const code = logs.join("\n").match(/Error Code: (\w+)/)?.[1];
+        throw new Error(
+          code ?? `Transaction failed: ${JSON.stringify(sim.value.err)}`
+        );
+      }
+    } catch (e: any) {
+      if (isBlockhashError(e)) {
+        lastErr = e;
+        await sleep(700);
+        continue;
+      }
+      throw e;
+    }
+
+    const signed = await wallet.signTransaction(tx);
+    let sig: string;
+    try {
+      sig = await connection.sendRawTransaction(signed.serialize(), {
+        skipPreflight: true,
+        maxRetries: 0,
+      });
+    } catch (e: any) {
+      if (isBlockhashError(e)) {
+        lastErr = e;
+        await sleep(700);
+        continue;
+      }
+      throw e;
+    }
+
+    void lastValidBlockHeight;
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      const st: any = await connection
+        .getSignatureStatus(sig)
+        .then((r) => r.value)
+        .catch(() => null);
+      if (st?.err) {
+        const txInfo = await connection
+          .getTransaction(sig, {
+            commitment: "confirmed",
+            maxSupportedTransactionVersion: 0,
+          })
+          .catch(() => null);
+        const logs = txInfo?.meta?.logMessages?.join("\n") ?? "";
+        const code = logs.match(/Error Code: (\w+)/)?.[1];
+        throw new Error(
+          code ?? `Transaction failed on-chain: ${JSON.stringify(st.err)}`
+        );
+      }
+      if (
+        st?.confirmationStatus === "confirmed" ||
+        st?.confirmationStatus === "finalized"
+      ) {
+        return sig;
+      }
+      await sleep(1200);
+    }
+    throw new Error(
+      "Transaction sent but not confirmed yet — check Open orders/activity before resubmitting (a resend could duplicate the order)."
+    );
+  }
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error("Blockhash not found — please try again");
+}
+
 export function userPdas(owner: PublicKey, market: MarketRef = SOL_MARKET) {
   return {
     userAccount: PublicKey.findProgramAddressSync(
@@ -479,32 +598,34 @@ export async function placeOrder(
   const size = (marginUsdc * leverage * 0.98) / sizingPrice;
   const clientOrderId = Math.floor(Math.random() * 2 ** 40);
 
-  await program.methods
-    .placePerpOrder(
-      market.pair,
-      new BN(Math.round(limit * PRICE_SCALE)),
-      new BN(Math.round(size * ONE)),
-      { [side === "long" ? "bid" : "ask"]: {} } as any,
-      { [side]: {} } as any,
-      new BN(Math.round(marginUsdc * ONE)),
-      { [isLimit ? "limitOrder" : "marketOrder"]: {} } as any,
-      new BN(clientOrderId)
-    )
-    .accounts({
-      owner: wallet.publicKey,
-      config: CONFIG,
-      quoteMint: market.quoteMint,
-      baseMint: market.baseMint,
-      market: market.address,
-      userAccount,
-      userPosition,
-      openOrdersAccount: openOrders,
-      requestQueue: market.requestQueue,
-      // The program ignores this account on book-priced markets.
-      priceUpdate: market.bookPriced ? CONFIG : market.feedAccount,
-      systemProgram: new PublicKey("11111111111111111111111111111111"),
-    })
-    .rpc();
+  await sendSignedTx(wallet, () =>
+    program.methods
+      .placePerpOrder(
+        market.pair,
+        new BN(Math.round(limit * PRICE_SCALE)),
+        new BN(Math.round(size * ONE)),
+        { [side === "long" ? "bid" : "ask"]: {} } as any,
+        { [side]: {} } as any,
+        new BN(Math.round(marginUsdc * ONE)),
+        { [isLimit ? "limitOrder" : "marketOrder"]: {} } as any,
+        new BN(clientOrderId)
+      )
+      .accounts({
+        owner: wallet.publicKey,
+        config: CONFIG,
+        quoteMint: market.quoteMint,
+        baseMint: market.baseMint,
+        market: market.address,
+        userAccount,
+        userPosition,
+        openOrdersAccount: openOrders,
+        requestQueue: market.requestQueue,
+        // The program ignores this account on book-priced markets.
+        priceUpdate: market.bookPriced ? CONFIG : market.feedAccount,
+        systemProgram: new PublicKey("11111111111111111111111111111111"),
+      })
+      .transaction()
+  );
 
   // The request is queued on-chain; keeper/cranker.ts matches it against the
   // book and settles the fill. A limit order that does not cross rests in the
@@ -518,9 +639,10 @@ export async function closePosition(
 ) {
   const program = getProgram(wallet);
   const { userAccount, userPosition } = userPdas(wallet.publicKey, market);
-  await program.methods
-    .closePosition()
-    .accounts({
+  await rpcWithRetry(() =>
+    program.methods
+      .closePosition()
+      .accounts({
       owner: wallet.publicKey,
       userAccount,
       userPosition,
@@ -530,7 +652,8 @@ export async function closePosition(
       quoteMint: market.quoteMint,
       priceUpdate: market.bookPriced ? CONFIG : market.feedAccount,
     })
-    .rpc();
+      .rpc()
+  );
 }
 
 export async function cancelOrders(
@@ -571,9 +694,10 @@ export async function deposit(wallet: WalletLike, amountUsdc: number) {
   const program = getProgram(wallet);
   const { userAccount } = userPdas(wallet.publicKey);
   const ata = await getAta(wallet.publicKey);
-  await program.methods
-    .depositCollateral(new BN(Math.round(amountUsdc * ONE)))
-    .accounts({
+  await rpcWithRetry(() =>
+    program.methods
+      .depositCollateral(new BN(Math.round(amountUsdc * ONE)))
+      .accounts({
       owner: wallet.publicKey,
       userAccount,
       config: CONFIG,
@@ -586,16 +710,18 @@ export async function deposit(wallet: WalletLike, amountUsdc: number) {
       ),
       systemProgram: new PublicKey("11111111111111111111111111111111"),
     })
-    .rpc();
+      .rpc()
+  );
 }
 
 export async function withdraw(wallet: WalletLike, amountUsdc: number) {
   const program = getProgram(wallet);
   const { userAccount } = userPdas(wallet.publicKey);
   const ata = await getAta(wallet.publicKey);
-  await program.methods
-    .withdrawCollateral(new BN(Math.round(amountUsdc * ONE)))
-    .accounts({
+  await rpcWithRetry(() =>
+    program.methods
+      .withdrawCollateral(new BN(Math.round(amountUsdc * ONE)))
+      .accounts({
       owner: wallet.publicKey,
       userAta: ata,
       userAccount,
@@ -607,7 +733,8 @@ export async function withdraw(wallet: WalletLike, amountUsdc: number) {
         "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
       ),
     })
-    .rpc();
+      .rpc()
+  );
 }
 
 export async function getAta(owner: PublicKey) {
@@ -648,10 +775,42 @@ export async function signAndSend(
     if (start === 0 && extraSigners.length) signed[0].partialSign(...extraSigners);
     for (const tx of signed) {
       try {
-        const sig = await connection.sendRawTransaction(tx.serialize(), {
-          maxRetries: 3,
-          skipPreflight: false,
-        });
+        let sig: string;
+        try {
+          sig = await connection.sendRawTransaction(tx.serialize(), {
+            maxRetries: 3,
+            skipPreflight: false,
+          });
+        } catch (e: any) {
+          if (!isBlockhashError(e)) throw e;
+          // Blockhash aged out / node skew: fresh blockhash + re-sign this
+          // one tx (signatures cleared — the blockhash is part of the
+          // signed message), then resend. Extra signers re-applied.
+          const fresh = await connection.getLatestBlockhash("confirmed");
+          tx.recentBlockhash = fresh.blockhash;
+          tx.signatures = tx.signatures.map((sg) => ({
+            signature: null,
+            publicKey: sg.publicKey,
+          }));
+          const resigned = await wallet.signTransaction(tx);
+          if (extraSigners.length && tx === signed[0]) {
+            resigned.partialSign(...extraSigners);
+          }
+          sig = await connection.sendRawTransaction(resigned.serialize(), {
+            maxRetries: 3,
+            skipPreflight: false,
+          });
+          await connection.confirmTransaction(
+            {
+              signature: sig,
+              blockhash: fresh.blockhash,
+              lastValidBlockHeight: fresh.lastValidBlockHeight,
+            },
+            "confirmed"
+          );
+          signatures.push(sig);
+          continue;
+        }
         await connection.confirmTransaction(
           { signature: sig, blockhash, lastValidBlockHeight },
           "confirmed"

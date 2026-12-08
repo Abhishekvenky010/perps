@@ -185,14 +185,36 @@ export default function TokenStudio() {
         setStatus(
           i === 0 ? "Creating mint + supply…" : "Writing on-chain metadata…"
         );
-        const signature = await connection.sendRawTransaction(
-          signed[i].serialize(),
-          { maxRetries: 3 }
-        );
-        await connection.confirmTransaction(
-          { signature, blockhash, lastValidBlockHeight },
-          "confirmed"
-        );
+        // Each tx gets its own confirm context; on BlockhashNotFound (popup
+        // deliberation time, or RPC node skew) freshen the blockhash,
+        // re-sign this tx, and resend — instead of failing the whole flow.
+        let signature: string | null = null;
+        let ctx = { blockhash, lastValidBlockHeight };
+        for (let attempt = 0; attempt < 3 && !signature; attempt++) {
+          try {
+            signature = await connection.sendRawTransaction(
+              signed[i].serialize(),
+              { maxRetries: 3, skipPreflight: attempt > 0 }
+            );
+            await connection.confirmTransaction(
+              { signature, blockhash: ctx.blockhash, lastValidBlockHeight: ctx.lastValidBlockHeight },
+              "confirmed"
+            );
+          } catch (e: any) {
+            if (!/Blockhash not found/i.test(e?.message ?? "") || attempt === 2) {
+              throw e;
+            }
+            ctx = await connection.getLatestBlockhash("confirmed");
+            signed[i].recentBlockhash = ctx.blockhash;
+            signed[i].signatures = signed[i].signatures.map((sg) => ({
+              signature: null,
+              publicKey: sg.publicKey,
+            }));
+            signed[i] = await signTransaction(signed[i]);
+            if (i === 0) signed[i].partialSign(built.mint);
+          }
+        }
+        if (!signature) throw new Error("Blockhash not found — please try again");
         signatures.push(signature);
       }
 
