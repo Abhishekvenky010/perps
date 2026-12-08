@@ -47,16 +47,17 @@ export function TradeForm({
   const cap = Math.max(1, Math.min(10, Math.floor(maxLeverage)));
   const [leverage, setLeverage] = useState(5);
   const [limit, setLimit] = useState("");
-  const [reference, setReference] = useState("1.00");
 
   // A market can lower its on-chain cap under a live session; clamp at render
   // time instead of syncing state in an effect.
   const lev = Math.min(leverage, cap);
 
-  // Book-priced listings have no mark until the first cross. Until then the
-  // trader supplies the launch price; afterwards `oraclePrice` is the last
-  // trade and the program rejects market orders.
-  const mark = oraclePrice > 0 ? oraclePrice : Number(reference) || 0;
+  // Book-priced markets have no mark until the first cross sets it. Traders
+  // never choose that price: the creator sets the launch price on the maker
+  // desk when seeding quotes, and this ticket stays disabled until a trade
+  // exists (`oraclePrice` carries the last traded price once it does).
+  const mark = oraclePrice;
+  const launched = !bookPriced || mark > 0;
   const effectiveType = bookPriced ? "limit" : type;
   const marginNum = Number(margin) || 0;
   const limitNum = Number(limit) || 0;
@@ -126,22 +127,19 @@ export function TradeForm({
             </span>
           </div>
           {oraclePrice <= 0 && (
-            <div className="mt-2 flex items-center gap-2">
-              <span className="text-[11px] text-white/35">launch $</span>
-              <input
-                value={reference}
-                onChange={(e) =>
-                  setReference(e.target.value.replace(/[^0-9.]/g, ""))
-                }
-                inputMode="decimal"
-                className="pp-mono h-9 w-full rounded-lg border border-white/[0.09] bg-black/35 px-2.5 text-[13px] outline-none focus:border-[#22f26c]/40"
-              />
-            </div>
+            <p className="mt-2 rounded-lg border border-white/[0.07] bg-black/25 px-2.5 py-2 text-[10.5px] leading-relaxed text-white/45">
+              Not launched yet. The creator sets the launch price and seeds
+              both sides on the{" "}
+              <a href="/liquidity" className="text-[#ffc77a] hover:underline">
+                Maker Desk
+              </a>
+              . Trading opens here once the first trade sets the mark.
+            </p>
           )}
           <p className="mt-1.5 text-[10.5px] leading-relaxed text-white/35">
-            No oracle: the creator seeds both sides. Your limit either rests or
-            crosses the book; the first cross becomes the official mark for
-            margin, PnL and liquidations.
+            No oracle: prices come from filled limit orders. Your limit either
+            rests or crosses the book; the first cross becomes the official
+            mark for margin, PnL and liquidations.
           </p>
         </div>
       )}
@@ -322,6 +320,8 @@ export function TradeForm({
           ? "Submitting…"
           : disabled
           ? "Connect wallet to trade"
+          : !launched
+          ? "Waiting for first trade"
           : `${side === "long" ? "Long" : "Short"} ${pair} ${
               effectiveType === "limit" ? "· limit" : ""
             }`}

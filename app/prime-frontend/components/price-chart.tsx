@@ -22,10 +22,13 @@ export function PriceChart({
   points,
   up,
   height = 300,
+  emptyLabel = "waiting for oracle ticks…",
 }: {
   points: Point[];
   up: boolean;
   height?: number;
+  /** Shown before the first tick; book-priced markets have no oracle. */
+  emptyLabel?: string;
 }) {
   const W = 1000;
   const H = 320;
@@ -128,9 +131,7 @@ export function PriceChart({
         </svg>
       ) : (
         <div className="absolute inset-0 flex items-center justify-center">
-          <span className="text-[11px] text-white/25">
-            waiting for oracle ticks…
-          </span>
+          <span className="text-[11px] text-white/25">{emptyLabel}</span>
         </div>
       )}
 

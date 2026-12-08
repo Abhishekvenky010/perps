@@ -239,7 +239,7 @@ export default function Terminal() {
       if (!mark) {
         throw new Error(
           marketRef.bookPriced
-            ? "Enter a launch price — this market has no trade yet"
+            ? "This market has not launched yet — waiting for the creator's first quotes"
             : "Oracle price unavailable"
         );
       }
@@ -503,7 +503,16 @@ export default function Terminal() {
               </div>
 
               <div className="px-1">
-                <PriceChart points={history} up={up} height={286} />
+                <PriceChart
+                  points={history}
+                  up={up}
+                  height={286}
+                  emptyLabel={
+                    marketRef.bookPriced
+                      ? "waiting for first trades — the creator seeds both sides on the Maker Desk"
+                      : undefined
+                  }
+                />
               </div>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-white/[0.06] px-4 py-2 text-[10px] text-white/30">
