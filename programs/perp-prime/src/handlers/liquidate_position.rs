@@ -113,7 +113,8 @@ pub fn liquidate_position(ctx: Context<LiquidatePosition>) -> Result<()> {
             &ctx.accounts.price_update.to_account_info(),
             market.oracle_price_feed.to_bytes(),
         )?;
-        market.last_oracle_price = mark;
+        // Do not store as last_oracle_price: liquidations must not
+        // re-anchor the circuit-breaker reference for new exposure.
         mark
     };
 
@@ -137,16 +138,27 @@ pub fn liquidate_position(ctx: Context<LiquidatePosition>) -> Result<()> {
     let equity_capped: u64 = if equity > 0 { equity as u64 } else { 0 };
 
     let fee = risk::liquidation_fee(notional, ctx.accounts.config.liquidation_fee_rate as u64)?;
-    let fee_taken = (fee.max(0) as u64)
-        .min(equity_capped)
-        .min(ctx.accounts.vault.amount);
+    let fee_due = fee.max(0) as u64;
+    let (fee_taken, fee_from_insurance) = if equity > 0 {
+        (
+            fee_due
+                .min(equity_capped)
+                .min(ctx.accounts.vault.amount),
+            false,
+        )
+    } else {
+        // Underwater: no equity left to charge, so the keeper bounty is
+        // paid from the insurance fund. Without this, closing bad debt
+        // pays nobody and underwater positions would sit forever.
+        (fee_due.min(ctx.accounts.insurance_fund.amount), true)
+    };
     let keeper_fee = (fee_taken as u128)
         .checked_mul(KEEPER_SHARE_BPS as u128)
         .ok_or(error!(ErrorCode::MultiplicationError))?
         .checked_div(risk::BPS_DENOMINATOR as u128)
         .ok_or(error!(ErrorCode::DivisonUnderFlow))? as u64;
     let insurance_fee = fee_taken.saturating_sub(keeper_fee);
-    let returned = equity_capped - fee_taken;
+    let returned = equity_capped.saturating_sub(fee_taken);
 
     let released_collateral = position.collateral;
 
@@ -156,7 +168,11 @@ pub fn liquidate_position(ctx: Context<LiquidatePosition>) -> Result<()> {
     // Pay the keeper first, then the insurance fund.
     if keeper_fee > 0 {
         let cpi_accounts = TransferChecked {
-            from: ctx.accounts.vault.to_account_info(),
+            from: if fee_from_insurance {
+                ctx.accounts.insurance_fund.to_account_info()
+            } else {
+                ctx.accounts.vault.to_account_info()
+            },
             mint: ctx.accounts.quote_mint.to_account_info(),
             to: ctx.accounts.liquidator_token_account.to_account_info(),
             authority: ctx.accounts.config.to_account_info(),
@@ -172,7 +188,9 @@ pub fn liquidate_position(ctx: Context<LiquidatePosition>) -> Result<()> {
         )?;
     }
 
-    if insurance_fee > 0 {
+    // When the fee came out of the insurance fund, its share simply stays
+    // there — no self-transfer.
+    if insurance_fee > 0 && !fee_from_insurance {
         let cpi_accounts = TransferChecked {
             from: ctx.accounts.vault.to_account_info(),
             mint: ctx.accounts.quote_mint.to_account_info(),
@@ -194,8 +212,7 @@ pub fn liquidate_position(ctx: Context<LiquidatePosition>) -> Result<()> {
     // trader keeps (after fees) becomes spendable.
     user_account.total_collateral = user_account
         .total_collateral
-        .checked_sub(released_collateral)
-        .ok_or(error!(ErrorCode::SubtractionUnderFlow))?
+        .saturating_sub(released_collateral)
         .checked_add(returned)
         .ok_or(error!(ErrorCode::AdditionOverflow))?;
     user_account.available_collateral = user_account

@@ -48,7 +48,9 @@ const FEED_ID =
   process.env.FEED_ID ??
   "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
 const INTERVAL_MS = Number(process.env.INTERVAL_MS ?? 15_000);
-const SHARD_ID = Number(process.env.SHARD_ID ?? 0);
+// Every consumer (frontend feed PDA derivation, cranker, liquidator) reads
+// shard 0. Posting to any other shard would feed an account nobody reads.
+const SHARD_ID = 0;
 const API_KEY = process.env.PYTH_API_KEY;
 
 const EXPLORER = (sig: string) =>
@@ -82,10 +84,11 @@ function walletFor(kp: Keypair): anchor.Wallet {
 async function tick(
   hermes: HermesClient,
   keeper: PythSolanaReceiver,
-  feedAccount: anchor.web3.PublicKey
+  feedAccount: anchor.web3.PublicKey,
+  feedId: string
 ) {
   const started = Date.now();
-  const update = await hermes.getLatestPriceUpdates([FEED_ID], {
+  const update = await hermes.getLatestPriceUpdates([feedId], {
     encoding: "base64",
   });
   const vaas = update.binary.data;
@@ -98,13 +101,13 @@ async function tick(
   });
   const sigs = await keeper.provider.sendAll(txs, { skipPreflight: true });
 
-  const price = await keeper.fetchPriceFeedAccount(SHARD_ID, FEED_ID);
+  const price = await keeper.fetchPriceFeedAccount(SHARD_ID, feedId);
   const raw = price?.priceMessage;
   const human = raw
     ? Number(raw.price) * 10 ** Number(raw.exponent)
     : NaN;
   console.log(
-    `[${new Date().toISOString()}] ${FEED_ID.slice(0, 8)}… → $${human.toFixed(
+    `[${new Date().toISOString()}] ${feedId.slice(0, 8)}… → $${human.toFixed(
       2
     )}  publish_time=${raw?.publishTime ?? "?"}  ${
       Date.now() - started
@@ -150,11 +153,38 @@ async function main() {
   console.log("feed id     :", FEED_ID);
   console.log("feed account:", feedAccount.toBase58());
 
+  // Discover feeds from on-chain markets every cycle: a market listed from
+  // the UI after startup gets its price kept fresh without restarting (or
+  // hand-spawning) a keeper per feed. Zero feeds (order-book priced) are
+  // skipped — there is no Pyth account to post to.
+  const { loadEnv } = await import("../tests/lib");
+  const discovery = loadEnv();
   for (;;) {
+    const feeds = new Set<string>([FEED_ID]);
     try {
-      await tick(hermes, keeper, feedAccount);
+      const all = (await discovery.program.account.market.all([
+        { dataSize: 417 },
+      ])) as any[];
+      for (const { account } of all) {
+        const hex = Buffer.from(
+          (account.oraclePriceFeed as anchor.web3.PublicKey).toBuffer()
+        ).toString("hex");
+        if (hex !== "0".repeat(64)) feeds.add(hex);
+      }
     } catch (e: any) {
-      console.error("update failed:", e?.message ?? e);
+      console.error("feed discovery failed:", e?.message ?? e);
+    }
+    for (const feedId of feeds) {
+      try {
+        await tick(
+          hermes,
+          keeper,
+          keeper.getPriceFeedAccountAddress(SHARD_ID, feedId),
+          feedId
+        );
+      } catch (e: any) {
+        console.error(`update failed for ${feedId.slice(0, 8)}…:`, e?.message ?? e);
+      }
     }
     if (INTERVAL_MS <= 0) break;
     await new Promise((r) => setTimeout(r, INTERVAL_MS));

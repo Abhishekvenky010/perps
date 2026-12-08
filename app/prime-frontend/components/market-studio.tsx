@@ -185,8 +185,11 @@ export default function MarketStudio() {
                 .getAccountInfo(new PublicKey(m.feedAccount))
                 .catch(() => null),
             ]);
-            let mark = m.lastOraclePrice;
-            if (feedInfo) {
+            // Book-priced markets have no feed: the last trade is the mark
+            // (feedAccount is the zero-feed placeholder). Reading the
+            // system program account as a Pyth feed would always fail.
+            let mark = m.bookPriced ? m.lastPrice : m.lastOraclePrice;
+            if (!m.bookPriced && feedInfo) {
               try {
                 mark = decodePriceUpdate(feedInfo.data).price;
               } catch {
@@ -205,7 +208,7 @@ export default function MarketStudio() {
               mark,
               positions: open,
               openInterest,
-              feedLive: !!feedInfo,
+              feedLive: m.bookPriced ? m.lastPrice > 0 : !!feedInfo,
             };
           })
         );
@@ -366,7 +369,7 @@ export default function MarketStudio() {
                   key={m.address}
                   pair={m.pair}
                   meta={m}
-                  mark={stat?.mark ?? m.lastOraclePrice}
+                  mark={stat?.mark ?? (m.bookPriced ? m.lastPrice : m.lastOraclePrice)}
                   positions={stat?.positions ?? 0}
                   openInterest={stat?.openInterest ?? 0}
                   maxLeverage={maxLeverage}

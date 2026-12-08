@@ -85,7 +85,7 @@ export function SiteFooter() {
               </li>
               <li>
                 <a
-                  href="https://explorer.solana.com/address/9ANPbgLTux8LZrwMSVgxiXMc4wvWH5mmzHdbdxR7E6ik?cluster=devnet"
+                  href="https://explorer.solana.com/address/9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T?cluster=devnet"
                   target="_blank"
                   rel="noreferrer"
                   className="hover:text-white"

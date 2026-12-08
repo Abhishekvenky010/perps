@@ -40,9 +40,16 @@ const VAULT = new PublicKey(devnet.vault);
 const BASE_MINT = new PublicKey(meta.baseMint);
 const QUOTE_MINT = new PublicKey(meta.quoteMint ?? devnet.quoteMint);
 const REQUEST_QUEUE = new PublicKey(meta.requestQueue ?? devnet.requestQueue);
-const FEED = meta.feedAccount
-  ? new PublicKey(meta.feedAccount)
-  : getPriceFeedAccountForProgram(0, Buffer.from(meta.feedId, "hex"));
+// Order-book priced markets have no Pyth account: the last trade (or, before
+// the first trade, REFERENCE_PRICE) is the quote reference, and the program
+// ignores the price-update account entirely.
+const BOOK_PRICED =
+  !!meta.bookPriced || meta.feedId === "0".repeat(64);
+const FEED = BOOK_PRICED
+  ? MARKET
+  : meta.feedAccount
+    ? new PublicKey(meta.feedAccount)
+    : getPriceFeedAccountForProgram(0, Buffer.from(meta.feedId, "hex"));
 const PAIR = meta.pair ?? "SOL-PERP";
 const BASE_SYMBOL = PAIR.split("-")[0];
 
@@ -177,12 +184,27 @@ async function main() {
   );
 
   const tick = async () => {
-    const px = await fetchPythPrice(connection, FEED);
-    const age = Math.floor(Date.now() / 1000) - px.publishTime;
-    if (age > 55) {
-      log(`oracle stale (${age}s) — waiting for keeper`);
-      await sleep(3000);
-      return;
+    let px: { price: number; publishTime: number };
+    if (BOOK_PRICED) {
+      const mkt: any = await program.account.market
+        .fetch(MARKET)
+        .catch(() => null);
+      const last = mkt ? Number(mkt.lastPrice) / PRICE_SCALE : 0;
+      const ref = last > 0 ? last : Number(process.env.REFERENCE_PRICE || 0);
+      if (!(ref > 0)) {
+        log("book market: no trade yet and REFERENCE_PRICE unset — waiting");
+        await sleep(3000);
+        return;
+      }
+      px = { price: ref, publishTime: Math.floor(Date.now() / 1000) };
+    } else {
+      px = await fetchPythPrice(connection, FEED);
+      const age = Math.floor(Date.now() / 1000) - px.publishTime;
+      if (age > 55) {
+        log(`oracle stale (${age}s) — waiting for keeper`);
+        await sleep(3000);
+        return;
+      }
     }
 
     const ooInfo = await connection.getAccountInfo(openOrders);

@@ -79,7 +79,8 @@ pub fn close_position(ctx: Context<ClosePosition>) -> Result<()> {
             &ctx.accounts.price_update.to_account_info(),
             market.oracle_price_feed.to_bytes(),
         )?;
-        market.last_oracle_price = mark;
+        // Deliberately do not store this as last_oracle_price: closes must
+        // not re-anchor the circuit-breaker reference for new exposure.
         mark
     };
 
@@ -91,10 +92,12 @@ pub fn close_position(ctx: Context<ClosePosition>) -> Result<()> {
 
     let released_collateral = position.collateral;
 
+    // Saturating: a prior gap loss may have clamped total_collateral to 0
+    // while this position still holds collateral; closing (or being
+    // liquidated) must not brick on the ledger invariant break.
     user_account.total_collateral = user_account
         .total_collateral
-        .checked_sub(released_collateral)
-        .ok_or(error!(ErrorCode::SubtractionUnderFlow))?
+        .saturating_sub(released_collateral)
         .checked_add(returned)
         .ok_or(error!(ErrorCode::AdditionOverflow))?;
     user_account.available_collateral = user_account

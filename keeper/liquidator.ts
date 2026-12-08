@@ -57,15 +57,20 @@ type MarketCtx = {
   lastPrice: number;
 };
 
-/** Mirrors `risk::is_liquidatable` in quote units. */
+/**
+ * Mirrors `risk::is_liquidatable`. Inputs are already human units (the
+ * caller divides chain values by ONE/PRICE_SCALE): quantity in base tokens,
+ * collateral in USDC, entryPrice and mark in USD. No further scaling here —
+ * dividing again understates notional by 1e6 and PnL by 1e9 and the bot
+ * would never liquidate anyone.
+ */
 function riskOf(
   position: { quantity: number; collateral: number; entryPrice: number },
   mark: number,
   maintenanceBps: number
 ) {
-  const notional = (Math.abs(position.quantity) * mark) / ONE;
-  const pnl =
-    ((mark - position.entryPrice) * position.quantity) / PRICE_SCALE;
+  const notional = Math.abs(position.quantity) * mark;
+  const pnl = (mark - position.entryPrice) * position.quantity;
   const equity = position.collateral + pnl;
   const requirement = notional * (maintenanceBps / BPS);
   return { notional, pnl, equity, requirement, health: requirement > 0 ? equity / requirement : Infinity };
@@ -120,7 +125,13 @@ async function main() {
   }
 
   let markets = await discoverMarkets(program);
-  if (markets.length === 0) throw new Error("no markets found on program");
+  // Don't exit on a fresh validator with no listings yet — wait for the
+  // first market to appear (the loop below rediscovers every 20s anyway).
+  while (markets.length === 0) {
+    log("no markets found yet — waiting for the first listing");
+    await new Promise((r) => setTimeout(r, 5_000));
+    markets = await discoverMarkets(program);
+  }
   let marketsRefreshedAt = Date.now();
   const quoteMint = markets[0].quoteMint as PublicKey;
 

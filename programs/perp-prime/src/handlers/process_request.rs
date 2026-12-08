@@ -37,7 +37,7 @@ fn emit_fill_event(
         timestamp: Clock::get()?.unix_timestamp,
     };
 
-    event_queue.push(&item);
+    event_queue.push(&item)?;
     Ok(())
 }
 
@@ -50,6 +50,22 @@ fn process_fill<'info>(
     mut max_bid: SlabNode, 
     market: &mut Account<'info,Market>,
 ) -> Result<()> {
+    // Self-match prevention: a taker never fills against their own resting
+    // order. Pull the maker's quote (cancel event refunds their margin) and
+    // let the taker proceed to the next level. No print is recorded, so a
+    // wash trade cannot move the book-priced mark.
+    if array_to_pubkey(max_bid.owner) == taker_order.user {
+        let maker_qty = max_bid.quantity;
+        Slab::remove_by_key(bids, max_bid.key)?;
+        let cancel_event = CancelEventPod::new(max_bid.order_id, max_bid.owner, maker_qty);
+        let item = EventQueueEntry {
+            raw: cast(cancel_event),
+            timestamp: Clock::get()?.unix_timestamp,
+        };
+        event_queue.push(&item)?;
+        return Ok(());
+    }
+
     let filled_qty = if max_bid.quantity > taker_order.quantity {
         taker_order.quantity
     } else {
@@ -243,10 +259,21 @@ pub fn process_request(ctx:Context<ProcessRequest>,pair:String)->Result<()>{
     let oracle_price = if is_book_priced {
         market.last_price
     } else {
-        oracle::read_price(
+        match oracle::read_price(
             &ctx.accounts.price_update.to_account_info(),
             market.oracle_price_feed.to_bytes(),
-        )?
+        ) {
+            Ok(price) => price,
+            Err(e) => {
+                // Cancels and liquidations must clear even when the feed is
+                // stale — only new exposure (OPEN) needs a live mark. The
+                // fallback is unused for those request types.
+                if taker_order.request_type == OPEN {
+                    return Err(e);
+                }
+                market.last_oracle_price
+            }
+        }
     };
 
     if taker_order.request_type == OPEN {
@@ -254,7 +281,7 @@ pub fn process_request(ctx:Context<ProcessRequest>,pair:String)->Result<()>{
         // price, so that is what the breaker must measure. A limit order that
         // does not cross is not a price observation and is always allowed.
         let (reference, candidate, live) = if is_book_priced {
-            let print_price = book_print_price(&taker_order, &bids, &asks)?;
+            let print_price = book_worst_print(&taker_order, &bids, &asks)?;
             let recent = clock
                 .unix_timestamp
                 .saturating_sub(market.last_traded_ts)
@@ -325,7 +352,7 @@ pub fn process_request(ctx:Context<ProcessRequest>,pair:String)->Result<()>{
     // Funding is priced off the live Pyth mark versus the last traded price.
     // Book-priced markets have no oracle observation to record; `last_price`
     // is advanced by every fill in `process_fill`.
-    if !is_book_priced {
+    if !is_book_priced && taker_order.request_type == OPEN {
         market.last_oracle_price = oracle_price;
     }
 
@@ -336,6 +363,39 @@ pub fn process_request(ctx:Context<ProcessRequest>,pair:String)->Result<()>{
     market.funding_rate = 0;
     market.current_funding_velocity = 0;
 
+    Ok(())
+}
+
+/// Rest leftover quantity in the slab; if the slab is full, cancel the
+/// remainder instead of failing the whole instruction (which would wedge
+/// the FIFO queue at this request forever, including blocking cancels).
+fn rest_or_cancel(
+    slab: &mut [u8],
+    event_queue: &mut RefMut<'_, EventQueueAccount>,
+    order_id: u128,
+    user: Pubkey,
+    quantity: u64,
+) -> Result<()> {
+    if Slab::insert(slab, order_id, user, quantity, order_id).is_err() {
+        cancel_remainder(event_queue, order_id, user, quantity)?;
+    }
+    Ok(())
+}
+
+/// Cancel an unfilled remainder (market-order leftovers are IOC) so its
+/// locked margin is refunded via the normal cancel settlement path.
+fn cancel_remainder(
+    event_queue: &mut RefMut<'_, EventQueueAccount>,
+    order_id: u128,
+    user: Pubkey,
+    quantity: u64,
+) -> Result<()> {
+    let cancel_event = CancelEventPod::new(order_id, pubkey_to_array(user), quantity);
+    let item = EventQueueEntry {
+        raw: cast(cancel_event),
+        timestamp: Clock::get()?.unix_timestamp,
+    };
+    event_queue.push(&item)?;
     Ok(())
 }
 
@@ -402,10 +462,10 @@ fn handle_place_order<'info>(
                             // otherwise loop to match remaining taker against next best bid
                         }
 
-                        // Check if there is still some quantity left 
+                        // Market orders are IOC: cancel any unfilled remainder
+                        // (margin refunded) instead of resting it in the book.
                         if taker_order.quantity > 0 {
-                            // push that into the slab tree (policy: post leftover as resting ask)
-                            Slab::insert( asks, taker_order.order_id, taker_order.user, taker_order.quantity, taker_order.order_id)?;
+                            cancel_remainder(event_queue, taker_order.order_id, taker_order.user, taker_order.quantity)?;
                         }
                     },
                     LIMIT_ORDER =>{
@@ -421,7 +481,7 @@ fn handle_place_order<'info>(
                             let bid_slab_header = Slab::read_header(&bids)?;
                             if bid_slab_header.order_count == 0 {
                                 // no bids left -> insert resting ask (leftover) and stop
-                                Slab::insert(asks, taker_order.order_id, taker_order.user, taker_order.quantity, taker_order.order_id)?;
+                                rest_or_cancel(asks, event_queue, taker_order.order_id, taker_order.user, taker_order.quantity)?;
                                 break;
                             }
 
@@ -431,7 +491,7 @@ fn handle_place_order<'info>(
 
                             // buy price is less that the ask/sell price , so trade didn't happen , it will just sit in the ask orderbook
                             if max_bid_price < taker_order_price {
-                                Slab::insert(asks, taker_order.order_id, taker_order.user, taker_order.quantity, taker_order.order_id)?;
+                                rest_or_cancel(asks, event_queue, taker_order.order_id, taker_order.user, taker_order.quantity)?;
                                 break;
                             }else {
                                 // price crosses: execute a match
@@ -475,7 +535,8 @@ fn handle_place_order<'info>(
                     }
 
                     if taker_order.quantity > 0 {
-                        Slab::insert(bids, taker_order.order_id, taker_order.user, taker_order.quantity, taker_order.order_id)?;
+                        // IOC: market-order remainder is cancelled, not rested.
+                        cancel_remainder(event_queue, taker_order.order_id, taker_order.user, taker_order.quantity)?;
                     }
                 },
                 LIMIT_ORDER=>{
@@ -487,7 +548,7 @@ fn handle_place_order<'info>(
 
                         let ask_slab_header = Slab::read_header(&asks)?;
                         if ask_slab_header.order_count == 0 {
-                            Slab::insert(bids, taker_order.order_id, taker_order.user, taker_order.quantity, taker_order.order_id)?;
+                            rest_or_cancel(bids, event_queue, taker_order.order_id, taker_order.user, taker_order.quantity)?;
                             break;
                         }
 
@@ -496,7 +557,7 @@ fn handle_place_order<'info>(
 
                         if min_ask_price > taker_order_price {
                             // best ask too expensive -> post resting bid
-                            Slab::insert(bids, taker_order.order_id, taker_order.user, taker_order.quantity, taker_order.order_id)?;
+                            rest_or_cancel(bids, event_queue, taker_order.order_id, taker_order.user, taker_order.quantity)?;
                             break;
                         } else {
                             process_fill( asks, event_queue, &mut taker_order, min_ask_idx, min_ask,market)?;
@@ -526,7 +587,12 @@ fn handle_cancel_order(
     event_queue: &mut RefMut<'_, EventQueueAccount>,
 )->Result<()>{
 
-    let order_index = open_orders_account.find_order_by_order_id(request.order_id)?;
+    // A duplicate cancel for a slot already freed by the first cancel's
+    // settlement is a no-op, not a wedge: pop it and move on.
+    let order_index = match open_orders_account.find_order_by_order_id(request.order_id) {
+        Ok(idx) => idx,
+        Err(_) => return Ok(()),
+    };
     let order = &mut open_orders_account.orders[order_index];
 
     // what about PENDING order here , if the order is pending means it is in the request queue and will be processed before the cancel order , so we never encounter the PENDING state
@@ -562,7 +628,7 @@ fn handle_cancel_order(
                 timestamp:Clock::get()?.unix_timestamp,
             };
 
-            event_queue.push(&item);
+            event_queue.push(&item)?;
 
             order.set_status(OrderStatus::CANCELLED);
 
@@ -580,36 +646,61 @@ pub fn get_price_from_order_id(order_id:u128)->u64{
     (order_id >> 64 ) as u64
 }
 
-/// Price a book-priced taker would actually print at. Returns 0 when the
-/// order would rest instead of crossing, because a resting quote is not a
-/// price observation and must never trip the breaker.
-fn book_print_price(order: &RequestItem, bids: &[u8], asks: &[u8]) -> Result<u64> {
+/// Worst price a book-priced taker would actually print at, walking the
+/// opposite slab level by level (skipping the taker's own quotes, which
+/// self-match prevention would pull). Returns 0 when the order would rest
+/// instead of crossing, because a resting quote is not a price observation
+/// and must never trip the breaker. Measuring only the *first* level would
+/// let a large order slip a huge print through at a deeper level, so the
+/// breaker candidate is the last level the order's quantity would reach.
+fn book_worst_print(order: &RequestItem, bids: &[u8], asks: &[u8]) -> Result<u64> {
+    use crate::state::slab_tree::node_tag;
+
     let taker_price = get_price_from_order_id(order.order_id);
-    match order.order_side {
-        ASK => {
-            if Slab::read_header(bids)?.order_count == 0 {
-                return Ok(0);
-            }
-            let (_, best) = Slab::find_max(bids)?;
-            let price = Slab::get_price_from_key(best.key);
-            Ok(if order.order_type == MARKET_ORDER || price >= taker_price {
-                price
-            } else {
-                0
-            })
-        }
-        BID => {
-            if Slab::read_header(asks)?.order_count == 0 {
-                return Ok(0);
-            }
-            let (_, best) = Slab::find_min(asks)?;
-            let price = Slab::get_price_from_key(best.key);
-            Ok(if order.order_type == MARKET_ORDER || price <= taker_price {
-                price
-            } else {
-                0
-            })
-        }
-        _ => Ok(0),
+    let (slab, ascending) = match order.order_side {
+        BID => (asks, true),
+        ASK => (bids, false),
+        _ => return Ok(0),
+    };
+    if Slab::read_header(slab)?.order_count == 0 {
+        return Ok(0);
     }
+
+    let own = pubkey_to_array(order.user);
+    // Node i occupies [40 + i*128, 40 + (i+1)*128); the last index whose
+    // node fits entirely in the account is (len-40)/128 - 1.
+    let max_idx = ((slab.len().saturating_sub(40) / 128).saturating_sub(1)) as u64;
+    let mut levels: Vec<(u64, u64)> = Vec::new();
+    for idx in 1..=max_idx {
+        let node = match Slab::read_node(slab, idx) {
+            Ok(node) => node,
+            Err(_) => continue,
+        };
+        if node.tag != node_tag::LEAF || node.owner == own {
+            continue;
+        }
+        let price = Slab::get_price_from_key(node.key);
+        let crosses = order.order_type == MARKET_ORDER
+            || (ascending && price <= taker_price)
+            || (!ascending && price >= taker_price);
+        if crosses {
+            levels.push((price, node.quantity));
+        }
+    }
+    if ascending {
+        levels.sort_by_key(|&(price, _)| price);
+    } else {
+        levels.sort_by(|a, b| b.0.cmp(&a.0));
+    }
+
+    let mut remaining = order.quantity;
+    let mut worst = 0;
+    for (price, qty) in levels {
+        worst = price;
+        if qty >= remaining {
+            break;
+        }
+        remaining -= qty;
+    }
+    Ok(worst)
 }

@@ -64,7 +64,11 @@ export function TradeForm({
   const effectiveLimit = limitNum > 0 ? limitNum : mark;
   const entry = effectiveType === "limit" ? effectiveLimit : mark;
   const notional = marginNum * lev;
-  const size = entry > 0 ? notional / entry : 0;
+  // Match lib/perp.ts sizing (worst-case price, 2% headroom) so the ticket
+  // shows the quantity that will actually be sent.
+  const sizingBase =
+    effectiveType === "limit" ? Math.max(effectiveLimit, mark) : mark;
+  const size = sizingBase > 0 ? (notional * 0.98) / sizingBase : 0;
   const minMargin = (notional * initialBps) / 10_000;
 
   const liq = useMemo(() => {
@@ -82,13 +86,15 @@ export function TradeForm({
     !disabled &&
     marginNum > 0 &&
     size > 0 &&
-    mark > 0 &&
+    // Pre-first-trade book markets have no mark, but a trader can still
+    // cross the creator's seeded quotes: their own limit is the reference.
+    (mark > 0 || (bookPriced && effectiveLimit > 0)) &&
     marginNum >= minMargin &&
     marginNum <= available + 1e-9 &&
     (effectiveType === "market" || effectiveLimit > 0);
 
   const pumpLimit = (bps: number) => {
-    const base = mark;
+    const base = mark || limitNum;
     if (!base) return;
     setLimit((base * (1 + bps / 10_000)).toFixed(2));
   };
@@ -128,12 +134,12 @@ export function TradeForm({
           </div>
           {oraclePrice <= 0 && (
             <p className="mt-2 rounded-lg border border-white/[0.07] bg-black/25 px-2.5 py-2 text-[10.5px] leading-relaxed text-white/45">
-              Not launched yet. The creator sets the launch price and seeds
-              both sides on the{" "}
+              No trades yet. The creator seeds both sides on the{" "}
               <a href="/liquidity" className="text-[#ffc77a] hover:underline">
                 Maker Desk
               </a>
-              . Trading opens here once the first trade sets the mark.
+              ; cross those quotes with your limit price below and this fill
+              sets the first mark.
             </p>
           )}
           <p className="mt-1.5 text-[10.5px] leading-relaxed text-white/35">
@@ -320,8 +326,8 @@ export function TradeForm({
           ? "Submitting…"
           : disabled
           ? "Connect wallet to trade"
-          : !launched
-          ? "Waiting for first trade"
+          : !launched && limitNum <= 0
+          ? "Enter a limit price to cross"
           : `${side === "long" ? "Long" : "Short"} ${pair} ${
               effectiveType === "limit" ? "· limit" : ""
             }`}

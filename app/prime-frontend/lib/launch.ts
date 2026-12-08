@@ -131,8 +131,9 @@ export async function listMarket(
     assertFeedId(input.feedId);
   }
   const pair = input.pair.trim().toUpperCase();
-  if (!/^[A-Z0-9][A-Z0-9-]{1,15}$/.test(pair)) {
-    throw new Error("Pair must be 2–16 characters: letters, digits, hyphen");
+  // Market.pair is #[max_len(15)] on-chain; a 16th char fails initialize.
+  if (!/^[A-Z0-9][A-Z0-9-]{1,14}$/.test(pair)) {
+    throw new Error("Pair must be 2–15 characters: letters, digits, hyphen");
   }
   if (![2, 5, 10].includes(input.maxLeverage)) {
     throw new Error("Leverage cap must be 2x, 5x or 10x");
@@ -143,6 +144,10 @@ export async function listMarket(
     input.breakerBps > 5_000
   ) {
     throw new Error("Circuit breaker must be between 1% and 50%");
+  }
+  if (bookPriced && input.breakerBps > 2_000) {
+    // The program caps order-book breakers at 20% (2000 bps).
+    throw new Error("Book-priced circuit breaker must be at most 20%");
   }
 
   const mint = input.baseMint?.trim() ? null : Keypair.generate();

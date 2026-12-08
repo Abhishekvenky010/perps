@@ -193,7 +193,9 @@ export type Book = { bids: BookLevel[]; asks: BookLevel[] };
 function decodeSlabLevels(data: Buffer): BookLevel[] {
   if (data.length < SLAB_HEADER + SLAB_NODE) return [];
   const bump = Number(data.readBigUInt64LE(16));
-  const levels: BookLevel[] = [];
+  // Aggregate per price: several resting orders can share a level, and the
+  // renderer keys rows by price.
+  const byPrice = new Map<number, number>();
   const max = Math.min(bump, 1 + 64);
   for (let i = 1; i < max; i++) {
     const off = SLAB_HEADER + i * SLAB_NODE;
@@ -201,9 +203,14 @@ function decodeSlabLevels(data: Buffer): BookLevel[] {
     if (data[off] !== NODE_LEAF) continue;
     const price = Number(data.readBigUInt64LE(off + 24)) / PRICE_SCALE;
     const quantity = Number(data.readBigUInt64LE(off + 72)) / ONE;
-    if (price > 0 && quantity > 0) levels.push({ price, quantity });
+    if (price > 0 && quantity > 0) {
+      byPrice.set(price, (byPrice.get(price) ?? 0) + quantity);
+    }
   }
-  return levels;
+  return [...byPrice.entries()].map(([price, quantity]) => ({
+    price,
+    quantity,
+  }));
 }
 
 export async function fetchBook(
@@ -267,6 +274,9 @@ export async function fetchActivity(limit = 8): Promise<Activity[]> {
             maxSupportedTransactionVersion: 0,
             commitment: "confirmed",
           });
+          // Parsed tx not visible yet (confirm lag): leave uncached so the
+          // next poll refetches instead of poisoning the cache forever.
+          if (!tx) throw new Error("parsed tx not available yet");
           const logs = tx?.meta?.logMessages ?? [];
           for (const line of logs) {
             const m = /^Program log: Instruction: (\w+)/.exec(line);
@@ -287,6 +297,14 @@ export async function fetchActivity(limit = 8): Promise<Activity[]> {
         } catch {
           instruction = null;
           signer = null;
+          // Do not cache failures: the next poll retries the fetch.
+          return {
+            signature: s.signature,
+            blockTime: s.blockTime ?? null,
+            instruction,
+            signer,
+            fills: [],
+          };
         }
         instructionCache.set(s.signature, instruction);
         fillsCache.set(s.signature, fills);
@@ -452,10 +470,13 @@ export async function placeOrder(
     : side === "long"
     ? oraclePrice * (1 + slippage)
     : oraclePrice * (1 - slippage);
-  // Size against the mark, not the limit: the program's leverage cap uses the
-  // mark, so a limit far from it must not disguise real leverage. Leave 2%
-  // headroom for the mark moving between quote and execution.
-  const size = (marginUsdc * leverage * 0.98) / oraclePrice;
+  // Size against the program's worst case: the initial-margin check uses
+  // max(limit, mark) for asks and the limit for bids, while the leverage
+  // cap always uses the mark. Sizing by max(limit, mark) satisfies both
+  // checks at any limit the user picks. Leave 2% headroom for the mark
+  // moving between quote and execution.
+  const sizingPrice = isLimit ? Math.max(limit, oraclePrice) : oraclePrice;
+  const size = (marginUsdc * leverage * 0.98) / sizingPrice;
   const clientOrderId = Math.floor(Math.random() * 2 ** 40);
 
   await program.methods
@@ -519,17 +540,30 @@ export async function cancelOrders(
 ) {
   const program = getProgram(wallet);
   const { userAccount, openOrders } = userPdas(wallet.publicKey, market);
+  let succeeded = 0;
+  const failures: string[] = [];
   for (const id of clientOrderIds) {
-    await program.methods
-      .cancelOrder(new BN(id))
-      .accounts({
-        user: wallet.publicKey,
-        market: market.address,
-        requestQueue: market.requestQueue,
-        userGlobalAccount: userAccount,
-        openOrdersAccount: openOrders,
-      })
-      .rpc();
+    try {
+      await program.methods
+        .cancelOrder(new BN(id))
+        .accounts({
+          user: wallet.publicKey,
+          market: market.address,
+          requestQueue: market.requestQueue,
+          userGlobalAccount: userAccount,
+          openOrdersAccount: openOrders,
+        })
+        .rpc();
+      succeeded++;
+    } catch (e: any) {
+      // e.g. the order filled between decode and send — keep cancelling rest.
+      failures.push(e?.message ?? String(e));
+    }
+  }
+  if (failures.length) {
+    throw new Error(
+      `${failures.length} cancel(s) failed (${succeeded} succeeded): ${failures[0]}`
+    );
   }
 }
 
@@ -591,36 +625,47 @@ export async function signAndSend(
   extraSigners: Keypair[] = []
 ): Promise<string[]> {
   if (!txs.length) return [];
-  const { blockhash, lastValidBlockHeight } =
-    await connection.getLatestBlockhash("confirmed");
-  for (const tx of txs) {
-    tx.feePayer = wallet.publicKey;
-    tx.recentBlockhash = blockhash;
-  }
-  if (extraSigners.length) txs[0].partialSign(...extraSigners);
-  const signed = wallet.signAllTransactions
-    ? await wallet.signAllTransactions(txs)
-    : [
-        await wallet.signTransaction(txs[0]),
-        ...(await Promise.all(
-          txs.slice(1).map((t) => wallet.signTransaction(t))
-        )),
-      ];
-
-  // Some wallets rebuild the signature list; re-add any extra signers.
-  if (extraSigners.length) signed[0].partialSign(...extraSigners);
-
   const signatures: string[] = [];
-  for (const tx of signed) {
-    const sig = await connection.sendRawTransaction(tx.serialize(), {
-      maxRetries: 3,
-      skipPreflight: false,
-    });
-    await connection.confirmTransaction(
-      { signature: sig, blockhash, lastValidBlockHeight },
-      "confirmed"
+  const failures: string[] = [];
+  // Sign+send in small chunks with a fresh blockhash each: one shared
+  // blockhash for a long sequential batch expires mid-flight, and one
+  // failing tx (e.g. an order filled between decode and send) must not
+  // strand the rest of the batch.
+  const CHUNK = 4;
+  for (let start = 0; start < txs.length; start += CHUNK) {
+    const chunk = txs.slice(start, start + CHUNK);
+    const { blockhash, lastValidBlockHeight } =
+      await connection.getLatestBlockhash("confirmed");
+    for (const tx of chunk) {
+      tx.feePayer = wallet.publicKey;
+      tx.recentBlockhash = blockhash;
+    }
+    if (start === 0 && extraSigners.length) chunk[0].partialSign(...extraSigners);
+    const signed = wallet.signAllTransactions
+      ? await wallet.signAllTransactions(chunk)
+      : await Promise.all(chunk.map((t) => wallet.signTransaction(t)));
+    // Some wallets rebuild the signature list; re-add any extra signers.
+    if (start === 0 && extraSigners.length) signed[0].partialSign(...extraSigners);
+    for (const tx of signed) {
+      try {
+        const sig = await connection.sendRawTransaction(tx.serialize(), {
+          maxRetries: 3,
+          skipPreflight: false,
+        });
+        await connection.confirmTransaction(
+          { signature: sig, blockhash, lastValidBlockHeight },
+          "confirmed"
+        );
+        signatures.push(sig);
+      } catch (e: any) {
+        failures.push(e?.message ?? String(e));
+      }
+    }
+  }
+  if (failures.length) {
+    throw new Error(
+      `${failures.length}/${txs.length} transaction(s) failed (${signatures.length} succeeded): ${failures[0]}`
     );
-    signatures.push(sig);
   }
   return signatures;
 }
@@ -691,9 +736,12 @@ export async function placeQuoteLadder(
 
   const build = async (side: "long" | "short", limit: number) => {
     const margin = Math.round(opts.marginPerLevel * ONE);
-    // Size against the reference mark so the program's mark-based leverage
-    // check passes at every rung of the ladder.
-    const size = (opts.marginPerLevel * leverage * 0.98) / opts.oraclePrice;
+    // Size each rung by max(level limit, reference mark) — the program's
+    // worst-case price for its margin + leverage checks — so a ladder rung
+    // far from the reference still passes placement.
+    const size =
+      (opts.marginPerLevel * leverage * 0.98) /
+      Math.max(limit, opts.oraclePrice);
     const ix = await program.methods
       .placePerpOrder(
         market.pair,

@@ -473,6 +473,21 @@ production exchange.
   keeper/insurance fund.
 - **Demo market maker** is the only liquidity source. It is a normal user of the
   program, not a privileged market maker.
+- **Last-trade marks can be walked.** Self-matching is prevented on-chain,
+  but coordinated wallets can still step a book-priced mark by at most the
+  breaker band per print (and re-anchor after a 60s idle window). That is
+  inherent to last-trade marking and why book markets are capped at 2x.
+- **Gap losses are socialized.** Isolated margin caps a trader's loss at
+  their collateral, but a winner is credited in full; if a loser gaps past
+  their margin, the shortfall hits the shared vault. The insurance fund
+  (built from liquidation fees) pays keeper bounties on underwater
+  liquidations but does not currently backstop winner PnL.
+- **Legacy layouts are stranded.** Pre-sandbox 401-byte `Market` accounts are
+  not discovered or cranked by the current bots/UI (the live markets use the
+  417-byte layout).
+- **Async close race.** `close_position`/`liquidate_position` settle
+  synchronously while fills settle through the event queue; a fill consumed
+  after a close can reopen exposure. The demo cranker drains within seconds.
 - **Not audited.** Do not use with real funds.
 - `market.open_interest` is not maintained on-chain; the terminal computes open
   interest from the position accounts instead.
@@ -494,6 +509,14 @@ production exchange.
 - [x] Program unit tests (`cargo test --lib`) cover notional, PnL, liquidation
       and the circuit-breaker deviation math
 - [x] Sandbox leverage cap enforced on-chain and mirrored by the UI slider
+- [x] Full-codebase audit fixes: quantity i64-range cap, ask worst-price
+      margining, self-match prevention, event-queue/slab-full/duplicate-cancel
+      queue-wedge fixes, stale-oracle cancel clearing, multi-level book
+      breaker, consume_events missing-account errors, flip margin allocation,
+      underwater liquidation bounty from insurance, liquidator keeper
+      double-scaling fix, terminal snapshot load/poll + stale guards,
+      worst-case order sizing, per-price book aggregation, chunked batched
+      sending, faucet/price rate limits, Pyth keeper feed discovery
 - [x] Order-book priced (zero-feed) market lifecycle on devnet via Helius:
       list app mint -> seed 0.90/1.10 -> first cross sets mark -> 20% breaker
       rejects +36% print -> liquidate at last trade (`scripts/verify-book-market.ts`)

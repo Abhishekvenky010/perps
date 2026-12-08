@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
@@ -81,13 +81,28 @@ export default function Terminal() {
   );
   const slug = marketRef.pair;
 
+  const refreshSeq = useRef(0);
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeq.current;
     try {
-      setSnapshot(await fetchSnapshot(publicKey ?? null, marketRef));
+      const snap = await fetchSnapshot(publicKey ?? null, marketRef);
+      // Ignore stale responses: a slow fetch for the previous wallet/market
+      // must never overwrite the current selection's snapshot.
+      if (refreshSeq.current === seq) setSnapshot(snap);
     } catch (e) {
       console.error("snapshot", e);
     }
   }, [publicKey, marketRef]);
+
+  // Load (and keep loading) the snapshot whenever the wallet or market
+  // changes. Without this the ticket's available balance stays 0 on first
+  // load and a funded user cannot trade until some unrelated tx refreshes.
+  useEffect(() => {
+    setSnapshot(null);
+    void refresh();
+    const id = setInterval(() => void refresh(), 12_000);
+    return () => clearInterval(id);
+  }, [refresh]);
 
   useEffect(() => {
     let alive = true;
@@ -295,7 +310,9 @@ export default function Terminal() {
     run("close", async () => {
       if (!wallet) throw new Error("Connect a wallet first");
       await closePosition(wallet, marketRef);
-      return "Position closed at the Pyth mark; PnL settled to collateral.";
+      return marketRef.bookPriced
+        ? "Position closed at the last traded price; PnL settled to collateral."
+        : "Position closed at the Pyth mark; PnL settled to collateral.";
     });
 
   const handleCancel = (id: number) =>
@@ -366,12 +383,18 @@ export default function Terminal() {
                 }`}
               />
               <span className="text-[11px] text-white/50">
-                Pyth {age === null ? "connecting" : `${age}s`}
+                {marketRef.bookPriced
+                  ? `last trade ${age === null ? "—" : `${age}s`}`
+                  : `Pyth ${age === null ? "connecting" : `${age}s`}`}
               </span>
-              <span className="text-white/15">·</span>
-              <span className="pp-mono text-[11px] text-white/50">
-                ±${fmt(oracle?.conf ?? 0)}
-              </span>
+              {!marketRef.bookPriced && (
+                <>
+                  <span className="text-white/15">·</span>
+                  <span className="pp-mono text-[11px] text-white/50">
+                    ±${fmt(oracle?.conf ?? 0)}
+                  </span>
+                </>
+              )}
             </div>
             <Link
               href="/control"
@@ -403,6 +426,7 @@ export default function Terminal() {
                   if (m.address === marketAddress) return;
                   setMarketAddress(m.address);
                   setOracle(null);
+                  setSnapshot(null);
                   setBook(EMPTY_BOOK);
                   setOi(null);
                   setStatus(null);
@@ -557,7 +581,11 @@ export default function Terminal() {
                 Market
               </h2>
               <dl className="space-y-2 text-[11.5px]">
-                <Row label="Oracle" value="Pyth push feed" tone="accent" />
+                <Row
+                  label="Oracle"
+                  value={marketRef.bookPriced ? "order book (last trade)" : "Pyth push feed"}
+                  tone="accent"
+                />
                 <Row
                   label="Open interest"
                   value={
@@ -593,6 +621,7 @@ export default function Terminal() {
                 </span>
               </header>
               <TradeForm
+                key={marketRef.address.toBase58()}
                 pair={marketRef.pair}
                 maxLeverage={maxLeverage}
                 oraclePrice={price}
@@ -627,12 +656,12 @@ export default function Terminal() {
               ← overview
             </Link>
             <a
-              href="https://explorer.solana.com/address/9ANPbgLTux8LZrwMSVgxiXMc4wvWH5mmzHdbdxR7E6ik?cluster=devnet"
+              href="https://explorer.solana.com/address/9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T?cluster=devnet"
               target="_blank"
               rel="noreferrer"
               className="pp-mono hover:text-white/60"
             >
-              program 9ANPbg…E6ik
+              program 9wBnuW…R1T
             </a>
           </span>
           <span>devnet only · not audited · test collateral has no value</span>

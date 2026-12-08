@@ -124,6 +124,11 @@ pub fn initialize_market(
     max_leverage_bps: u64,
     circuit_breaker_bps: u64,
 ) -> Result<()> {
+    // The stored mint parameters must be the mint accounts used for PDA
+    // derivation — otherwise later handlers disagree about this market.
+    require_keys_eq!(base_mint, ctx.accounts.base_mint.key(), ErrorCode::MintMismatch);
+    require_keys_eq!(quote_mint, ctx.accounts.quote_mint.key(), ErrorCode::MintMismatch);
+
     // Margin rates are stored in basis points (500 == 5%).
     require!(
         maintainence_margin > 0
@@ -134,6 +139,11 @@ pub fn initialize_market(
     // Sandbox parameters. A market may never advertise less than 1x, and a
     // zero circuit breaker means "disabled" (major markets).
     require!(max_leverage_bps >= 10_000, ErrorCode::InvalidMarginConfig);
+    // Sanity bound for oracle markets sharing the global vault: no listing
+    // may advertise more than 50x (our majors run at 10x or below).
+    if oracle_price_feed != Pubkey::default() {
+        require!(max_leverage_bps <= 500_000, ErrorCode::InvalidMarginConfig);
+    }
 
     // A zero feed means the market is order-book priced: the creator seeds
     // both sides and the last trade is the mark. Those listings are forced

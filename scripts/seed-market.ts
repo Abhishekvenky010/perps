@@ -28,10 +28,10 @@ const BASE = new PublicKey(meta.baseMint);
 const QUOTE = new PublicKey(meta.quoteMint);
 const CONFIG = pda.config();
 const FEED_ID = meta.feedId as string;
-const FEED_ACCOUNT = getPriceFeedAccountForProgram(
-  0,
-  Buffer.from(FEED_ID, "hex")
-);
+const BOOK_PRICED = !!meta.bookPriced || FEED_ID === "0".repeat(64);
+const FEED_ACCOUNT = BOOK_PRICED
+  ? MARKET // ignored by the program on zero-feed markets
+  : getPriceFeedAccountForProgram(0, Buffer.from(FEED_ID, "hex"));
 
 const MAKER = loadOrCreateKeypair("keys/devnet-mm2.json");
 const TAKER = loadOrCreateKeypair("keys/devnet-lib-trader.json");
@@ -104,7 +104,18 @@ async function place(
 async function main() {
   const env = loadEnv();
   const { connection, program } = env;
-  const px = await fetchPythPrice(connection, FEED_ACCOUNT);
+  const px = BOOK_PRICED
+    ? {
+        price:
+          Number((await program.account.market.fetch(MARKET)).lastPrice) /
+            1_000_000_000 || Number(process.env.REFERENCE_PRICE || 0),
+      }
+    : await fetchPythPrice(connection, FEED_ACCOUNT);
+  if (!(px.price > 0)) {
+    throw new Error(
+      "no reference price: book market has no trade yet — set REFERENCE_PRICE"
+    );
+  }
   // Respect the market's sandbox cap instead of hard-coding 5x/3x.
   const marketAccount: any = await program.account.market.fetch(MARKET);
   const maxLeverage = Number(marketAccount.maxLeverageBps) / 10_000;
@@ -132,8 +143,9 @@ async function main() {
 
   console.log("taker");
   await ensureOpenOrders(env, TAKER);
-  // A market order walks the best ask. The program uses the live mark for
-  // market orders, so the limit field is only a sanity bound.
+  // A market order walks the best ask (oracle markets). Book-priced markets
+  // reject market orders, so the taker crosses with a limit at +1% instead —
+  // the printed price is still the maker's ask.
   const takerQty = takerQuantity;
   await env.program.methods
     .placePerpOrder(
@@ -143,7 +155,7 @@ async function main() {
       { bid: {} } as any,
       { long: {} } as any,
       new BN(usdc(TAKER_MARGIN)),
-      { marketOrder: {} } as any,
+      (BOOK_PRICED ? { limitOrder: {} } : { marketOrder: {} }) as any,
       new BN(Math.floor(Math.random() * 1e9))
     )
     .accounts({

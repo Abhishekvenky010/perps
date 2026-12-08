@@ -31,13 +31,44 @@ function loadAuthority() {
   );
 }
 
+
+// Cheap in-memory abuse guard: these endpoints spend server SOL/quota, so
+// cap calls per IP. Devnet demo traffic is a few clicks; loops are not.
+const hits = new Map<string, number[]>();
+function rateLimited(req: Request, limit: number, windowMs = 60_000): boolean {
+  const ip =
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+    req.headers.get("x-real-ip") ??
+    "local";
+  const now = Date.now();
+  const arr = (hits.get(ip) ?? []).filter((t) => now - t < windowMs);
+  if (arr.length >= limit) return true;
+  arr.push(now);
+  hits.set(ip, arr);
+  return false;
+}
+
 export async function POST(req: Request) {
   try {
+    if (rateLimited(req, 5)) {
+      return NextResponse.json(
+        { error: "faucet rate limit — try again in a minute" },
+        { status: 429 }
+      );
+    }
     const { wallet } = await req.json();
     if (!wallet) {
       return NextResponse.json({ error: "wallet required" }, { status: 400 });
     }
-    const owner = new PublicKey(wallet);
+    let owner: PublicKey;
+    try {
+      owner = new PublicKey(wallet);
+    } catch {
+      return NextResponse.json(
+        { error: "wallet must be a valid public key" },
+        { status: 400 }
+      );
+    }
     const connection = new Connection(RPC, "confirmed");
     const authority = loadAuthority();
     const mint = new PublicKey(devnet.quoteMint);

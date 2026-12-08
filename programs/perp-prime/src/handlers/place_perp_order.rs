@@ -104,6 +104,10 @@ pub fn place_perp_order(
     client_order_id: u64,
 ) -> Result<()> {
     require!(quantity > 0, ErrorCode::InvalidOrderQuantity);
+    // Quantity is later cast to i64 for notional/fill math. Cap it at the
+    // i64 range so a huge u64 quantity cannot wrap to a tiny/negative
+    // notional while the slab order carries the full amount.
+    require!(quantity <= i64::MAX as u64, ErrorCode::InvalidOrderQuantity);
 
     // A bid must open/add a long and an ask must open/add a short. This keeps
     // the `position` field from disagreeing with the book side.
@@ -175,8 +179,16 @@ pub fn place_perp_order(
         market.last_oracle_price = mark;
     }
 
-    // Initial-margin check: notional * initial_margin_rate (bps).
-    let notional = risk::notional(quantity as i64, book_price)?;
+    // Initial-margin check: notional * initial_margin_rate (bps). An ask
+    // fills at the *bid's* price, which can be far above the ask limit, so
+    // asks are margined at max(limit, mark) — never at a giveaway limit
+    // against a much higher mark. (A bid fills at or below its limit, so
+    // the limit is already its worst case.)
+    let margin_price = match side {
+        OrderSide::ASK => book_price.max(mark),
+        OrderSide::BID => book_price,
+    };
+    let notional = risk::notional(quantity as i64, margin_price)?;
     let required_margin = risk::initial_requirement(notional, market.initial_margin_rate)?;
     require!(required_margin > 0, ErrorCode::InvalidOrderQuantity);
     require!(margin as i128 >= required_margin, ErrorCode::InvalidLeverage);
@@ -228,6 +240,16 @@ pub fn place_perp_order(
     let order_id = ((book_price as u128) << 64) | (market.sequence as u128);
 
     let mut open_orders_account = ctx.accounts.open_orders_account.load_mut()?;
+    // Reject a duplicate live client order id: cancels address orders by
+    // client id, so two live orders sharing one makes cancel ambiguous.
+    if client_order_id != 0 {
+        let duplicate = open_orders_account
+            .orders
+            .iter()
+            .zip(open_orders_account.client_order_ids.iter())
+            .any(|(o, cid)| o.get_status() != OrderStatus::FREE && *cid == client_order_id);
+        require!(!duplicate, ErrorCode::OrderIdMismatch);
+    }
     let free_slot_index = open_orders_account.find_free_slot()?;
 
     open_orders_account.orders[free_slot_index] = Order::new(

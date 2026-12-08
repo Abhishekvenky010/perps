@@ -147,7 +147,15 @@ pub fn consume_event<'info>(
                     &crate::ID,
                 );
 
-                if let Some(open_orders_info) = find_account(ctx.remaining_accounts, open_orders_pda)
+                // Missing account aborts the whole consume so the event is
+                // not popped unrefunded. A missing *order* inside an existing
+                // account is fine: a duplicate cancel after the slot was
+                // freed is a no-op (refund already happened).
+                let open_orders_info = match find_account(ctx.remaining_accounts, open_orders_pda)
+                {
+                    Some(info) => info,
+                    None => return Err(error!(ErrorCode::OrderNotFound)),
+                };
                 {
                     let loader: AccountLoader<'_, OpenOrdersAccount> =
                         AccountLoader::try_from(open_orders_info)?;
@@ -206,12 +214,12 @@ fn release_order_margin<'info>(
         &crate::ID,
     );
 
+    // Fail loudly instead of settling with zero margin: the caller pops the
+    // event only on success, so a missing account must abort (and be retried
+    // with the right accounts) rather than silently stranding locked margin.
     let open_orders_info = match find_account(remaining, open_orders_pda) {
         Some(acc) => acc,
-        None => {
-            msg!("warning: open orders account missing for {}", user_key);
-            return Ok(0);
-        }
+        None => return Err(error!(ErrorCode::OrderNotFound)),
     };
 
     let loader: AccountLoader<'_, OpenOrdersAccount> = AccountLoader::try_from(open_orders_info)?;
@@ -271,10 +279,7 @@ fn apply_fill<'info>(
 
     let position_info = match find_account(remaining, position_pda) {
         Some(acc) => acc,
-        None => {
-            msg!("warning: position account missing for {}", owner_pk);
-            return Ok(());
-        }
+        None => return Err(error!(ErrorCode::OrderNotFound)),
     };
 
     let mut position = Account::<UserPosition>::try_from(position_info)?;
@@ -348,14 +353,23 @@ fn apply_fill<'info>(
 
         if qty > old_abs {
             // Close the whole old position, then open the residual at `price`.
+            // Only the residual's pro-rata share of the incoming margin stays
+            // as position collateral; the excess returns to available balance
+            // instead of over-collateralising the smaller residual position.
             let remaining_qty = qty - old_abs;
+            let residual_margin = (margin_delta as u128)
+                .checked_mul(remaining_qty as u128)
+                .ok_or(error!(ErrorCode::MultiplicationError))?
+                .checked_div(qty as u128)
+                .ok_or(error!(ErrorCode::DivisonUnderFlow))? as u64;
+            let excess_margin = margin_delta - residual_margin;
             credit_user_account(
                 remaining,
                 owner_pk,
-                position.collateral as i128 + realized_pnl,
+                position.collateral as i128 + realized_pnl + excess_margin as i128,
                 realized_pnl,
             )?;
-            position.collateral = margin_delta;
+            position.collateral = residual_margin;
             position.avg_entry_price = price;
             position.quantity = if is_short {
                 -(remaining_qty as i64)
@@ -453,10 +467,7 @@ where
 
     let info = match find_account(remaining, user_account_pda) {
         Some(acc) => acc,
-        None => {
-            msg!("warning: user account missing for {}", owner_pk);
-            return Ok(());
-        }
+        None => return Err(error!(ErrorCode::UserAccountNotFound)),
     };
 
     let mut ua = Account::<UserAccount>::try_from(info)?;

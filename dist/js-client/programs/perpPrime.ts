@@ -29,7 +29,7 @@ import {
 } from '../instructions';
 
 export const PERP_PRIME_PROGRAM_ADDRESS =
-  '9ANPbgLTux8LZrwMSVgxiXMc4wvWH5mmzHdbdxR7E6ik' as Address<'9ANPbgLTux8LZrwMSVgxiXMc4wvWH5mmzHdbdxR7E6ik'>;
+  '9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T' as Address<'9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T'>;
 
 export enum PerpPrimeAccount {
   EventQueueAccount,
@@ -296,7 +296,7 @@ export function identifyPerpPrimeInstruction(
 }
 
 export type ParsedPerpPrimeInstruction<
-  TProgram extends string = '9ANPbgLTux8LZrwMSVgxiXMc4wvWH5mmzHdbdxR7E6ik',
+  TProgram extends string = '9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T',
 > =
   | ({
       instructionType: PerpPrimeInstruction.CancelOrder;

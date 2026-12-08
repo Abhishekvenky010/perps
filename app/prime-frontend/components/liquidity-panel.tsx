@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
@@ -63,9 +63,12 @@ export default function LiquidityPanel() {
   );
   const cap = market ? market.maxLeverageBps / 10_000 : 1;
 
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
       const list = await fetchMarkets();
+      if (loadSeq.current !== seq) return; // superseded by a newer load
       setMarkets(list);
       const target =
         list.find((m) => m.address === address) ??
@@ -79,6 +82,7 @@ export default function LiquidityPanel() {
             ? fetchSnapshot(publicKey, toMarketRef(target))
             : fetchSnapshot(null, toMarketRef(target)),
         ]);
+        if (loadSeq.current !== seq) return; // market changed mid-load
         setOracle(mark?.price ?? target.lastOraclePrice ?? target.lastPrice);
         setSnap(snapshot);
       }
@@ -169,7 +173,7 @@ export default function LiquidityPanel() {
         {
           marginPerLevel: margin,
           leverage: Number(leverage) || 1,
-          spreadBps: Number(spreadBps) || 25,
+          spreadBps: spreadBps.trim() === "" ? 25 : Number(spreadBps), // 0 = bid==ask self-cross (first print)
           levels,
           oraclePrice: refPrice,
         },
