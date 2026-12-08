@@ -421,6 +421,12 @@ export default function Terminal() {
           >
             Create token
           </Link>
+          <Link
+            href="/liquidity"
+            className="rounded-full border border-white/[0.08] bg-white/[0.02] px-2.5 py-1 text-[10.5px] text-white/55 transition-colors hover:text-white"
+          >
+            Liquidity
+          </Link>
         </div>
 
         {/* pipeline strip */}

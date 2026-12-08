@@ -45,6 +45,12 @@ export function SiteNav() {
             Create
           </Link>
           <Link
+            href="/liquidity"
+            className="transition-colors hover:text-white"
+          >
+            Liquidity
+          </Link>
+          <Link
             href="/control"
             className="flex items-center gap-1.5 transition-colors hover:text-white"
           >

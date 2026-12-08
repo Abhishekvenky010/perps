@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { PublicKey } from "@solana/web3.js";
 import { connection, decodePriceUpdate, getProgram } from "@/lib/perp";
+import ListMarketForm from "@/components/list-market-form";
 import {
   FEED_CATALOG,
   feedCapacity,
@@ -132,12 +133,20 @@ function ListingCard({
         >
           on-chain account ↗
         </a>
-        <Link
-          href={`/app?market=${meta.address}`}
-          className="rounded-lg border border-white/[0.09] px-2.5 py-1 text-[10.5px] text-white/65 transition-colors hover:border-[#22f26c]/35 hover:text-white"
-        >
-          Trade →
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link
+            href={`/liquidity?market=${meta.address}`}
+            className="text-[10.5px] text-white/35 transition-colors hover:text-white/80"
+          >
+            quote
+          </Link>
+          <Link
+            href={`/app?market=${meta.address}`}
+            className="rounded-lg border border-white/[0.09] px-2.5 py-1 text-[10.5px] text-white/65 transition-colors hover:border-[#22f26c]/35 hover:text-white"
+          >
+            Trade →
+          </Link>
+        </div>
       </div>
     </div>
   );
@@ -146,8 +155,9 @@ function ListingCard({
 export default function MarketStudio() {
   const [markets, setMarkets] = useState<MarketMeta[]>([]);
   const [stats, setStats] = useState<Record<string, Stat>>({});
-  const [copied, setCopied] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selectedFeed, setSelectedFeed] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -205,21 +215,32 @@ export default function MarketStudio() {
       alive = false;
       clearInterval(id);
     };
-  }, []);
+  }, [reloadKey]);
 
   const listed = useMemo(
     () => new Set(markets.map((m) => m.feedId.toLowerCase())),
     [markets]
   );
+  const listedPairs = useMemo(
+    () => new Set(markets.map((m) => m.pair.toUpperCase())),
+    [markets]
+  );
 
-  const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(text);
-      setTimeout(() => setCopied(null), 1600);
-    } catch {
-      /* clipboard blocked; the command is still selectable */
-    }
+  // Default the form to a feed that is not listed yet.
+  useEffect(() => {
+    if (selectedFeed || markets.length === 0) return;
+    const first =
+      FEED_CATALOG.find(
+        (f) => !markets.some((m) => m.pair === `${f.symbol}-PERP`)
+      ) ?? FEED_CATALOG[0];
+    setSelectedFeed(first.id);
+  }, [markets, selectedFeed]);
+
+  const pickFeed = (feedId: string) => {
+    setSelectedFeed(feedId);
+    document
+      .getElementById("list-market")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   return (
@@ -259,6 +280,12 @@ export default function MarketStudio() {
               Create token
             </Link>
             <Link
+              href="/liquidity"
+              className="rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 text-[11px] text-white/55 transition-colors hover:text-white"
+            >
+              Liquidity
+            </Link>
+            <Link
               href="/control"
               className="rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 text-[11px] text-white/55 transition-colors hover:text-white"
             >
@@ -290,23 +317,31 @@ export default function MarketStudio() {
           </div>
           <div className="rounded-2xl border border-white/[0.07] bg-white/[0.015] p-5">
             <div className="text-[10px] uppercase tracking-[0.14em] text-white/30">
-              listing is one instruction
+              listing is one wallet signature
             </div>
-            <pre className="pp-mono mt-3 overflow-x-auto rounded-lg bg-black/40 p-3 text-[10.5px] leading-relaxed text-[#9ef5be]">
-{`PAIR=BTC-PERP \\
-FEED_ID=e62df6c8…415b43 \\
-npx tsx scripts/launch-market.ts`}
-            </pre>
-            <p className="mt-3 text-[11.5px] leading-relaxed text-white/40">
-              `initialize_market` derives the queues, both order books and the
-              market account from the base mint. The crank discovers the new
-              market automatically.
+            <ul className="mt-3 space-y-2 text-[11.5px] leading-relaxed text-white/45">
+              <li>· pick a verifiable Pyth feed and a pair label</li>
+              <li>· set the on-chain leverage cap and circuit breaker</li>
+              <li>· your wallet pays rent; queues and books are PDAs</li>
+            </ul>
+            <p className="mt-3 border-t border-white/[0.06] pt-3 text-[11px] leading-relaxed text-white/35">
+              The new market appears for the cranker and terminal within one
+              block. No admin key, no governance queue, no redeploy.
             </p>
           </div>
         </section>
 
+        <section id="list-market" className="scroll-mt-6">
+          <ListMarketForm
+            listedPairs={listedPairs}
+            selectedFeed={selectedFeed}
+            onSelectFeed={setSelectedFeed}
+            onListed={() => setReloadKey((k) => k + 1)}
+          />
+        </section>
+
         {error && (
-          <p className="rounded-xl border border-[#ff5f7d]/25 bg-[#1a0d12] px-4 py-3 text-[12px] text-[#ffc2ce]">
+          <p className="mt-4 rounded-xl border border-[#ff5f7d]/25 bg-[#1a0d12] px-4 py-3 text-[12px] text-[#ffc2ce]">
             {error}
           </p>
         )}
@@ -338,7 +373,7 @@ npx tsx scripts/launch-market.ts`}
                   openInterest={stat?.openInterest ?? 0}
                   maxLeverage={maxLeverage}
                   circuitBreakerBps={m.circuitBreakerBps}
-                  sandbox={maxLeverage <= 2 || m.pair !== "SOL-PERP"}
+                  sandbox={maxLeverage <= 2}
                 />
               );
             })}
@@ -365,7 +400,6 @@ npx tsx scripts/launch-market.ts`}
             {FEED_CATALOG.map((feed) => {
               const isListed = listed.has(feed.id.toLowerCase());
               const pair = `${feed.symbol}-PERP`;
-              const cmd = `PAIR=${pair} FEED_ID=${feed.id} npx tsx scripts/launch-market.ts`;
               return (
                 <div
                   key={feed.id}
@@ -399,10 +433,10 @@ npx tsx scripts/launch-market.ts`}
                     </p>
                   ) : (
                     <button
-                      onClick={() => copy(cmd)}
-                      className="mt-3 rounded-lg border border-white/[0.09] px-2.5 py-1.5 text-left text-[10.5px] text-white/55 transition-colors hover:border-[#22f26c]/35 hover:text-white"
+                      onClick={() => pickFeed(feed.id)}
+                      className="mt-3 rounded-lg border border-[#22f26c]/25 bg-[#22f26c]/[0.04] px-2.5 py-1.5 text-left text-[10.5px] text-[#9ef5be] transition-colors hover:bg-[#22f26c]/10 hover:text-white"
                     >
-                      {copied === cmd ? "command copied ✓" : "copy listing command"}
+                      List {pair} in the studio →
                     </button>
                   )}
                 </div>

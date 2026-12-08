@@ -5,6 +5,7 @@ import "./polyfill";
 import { AnchorProvider, BN, Program } from "@coral-xyz/anchor";
 import {
   Connection,
+  Keypair,
   PublicKey,
   Transaction,
   VersionedTransaction,
@@ -551,4 +552,185 @@ export async function withdraw(wallet: WalletLike, amountUsdc: number) {
 export async function getAta(owner: PublicKey) {
   const { getAssociatedTokenAddress } = await import("@solana/spl-token");
   return getAssociatedTokenAddress(QUOTE_MINT, owner);
+}
+
+// ── batched maker flow ──────────────────────────────────────────────────────
+// Wallets prompt once per transaction; a maker ladder needs 2–6. Build them
+// all, sign in one `signAllTransactions` call, then send sequentially.
+
+export async function signAndSend(
+  wallet: WalletLike,
+  txs: Transaction[],
+  extraSigners: Keypair[] = []
+): Promise<string[]> {
+  if (!txs.length) return [];
+  const { blockhash, lastValidBlockHeight } =
+    await connection.getLatestBlockhash("confirmed");
+  for (const tx of txs) {
+    tx.feePayer = wallet.publicKey;
+    tx.recentBlockhash = blockhash;
+  }
+  if (extraSigners.length) txs[0].partialSign(...extraSigners);
+  const signed = wallet.signAllTransactions
+    ? await wallet.signAllTransactions(txs)
+    : [
+        await wallet.signTransaction(txs[0]),
+        ...(await Promise.all(
+          txs.slice(1).map((t) => wallet.signTransaction(t))
+        )),
+      ];
+
+  // Some wallets rebuild the signature list; re-add any extra signers.
+  if (extraSigners.length) signed[0].partialSign(...extraSigners);
+
+  const signatures: string[] = [];
+  for (const tx of signed) {
+    const sig = await connection.sendRawTransaction(tx.serialize(), {
+      maxRetries: 3,
+      skipPreflight: false,
+    });
+    await connection.confirmTransaction(
+      { signature: sig, blockhash, lastValidBlockHeight },
+      "confirmed"
+    );
+    signatures.push(sig);
+  }
+  return signatures;
+}
+
+export type QuoteLadderOptions = {
+  /** Collateral locked per order, in USDC. */
+  marginPerLevel: number;
+  /** Per-order leverage; clamped to the market's cap before sending. */
+  leverage: number;
+  /** Half-spread of the innermost level, in bps. */
+  spreadBps: number;
+  /** Number of price levels per side (1–3). */
+  levels: number;
+  /** Oracle mark, used to price the ladder. */
+  oraclePrice: number;
+};
+
+/**
+ * Quote `levels` bids and asks around the live mark with the connected wallet.
+ * Every level is a normal limit order: it locks margin, rests in the slab and
+ * is matched by the cranker, exactly like a user order.
+ */
+export async function placeQuoteLadder(
+  wallet: WalletLike,
+  opts: QuoteLadderOptions,
+  market: MarketRef = SOL_MARKET
+) {
+  if (!(opts.oraclePrice > 0)) throw new Error("No oracle price yet");
+  if (!(opts.marginPerLevel > 0)) throw new Error("Margin per level must be > 0");
+  if (opts.levels < 1 || opts.levels > 3) throw new Error("Levels must be 1–3");
+
+  const program = getProgram(wallet);
+  const { userAccount, userPosition, openOrders } = userPdas(
+    wallet.publicKey,
+    market
+  );
+
+  const marketAccount: any = await program.account.market.fetch(market.address);
+  const cap = Number(marketAccount.maxLeverageBps) / 10_000;
+  const leverage = Math.min(opts.leverage, cap);
+  if (!(leverage >= 1)) throw new Error("Market cap is below 1x");
+
+  // Surface insufficient collateral before the wallet popup, not after.
+  const uaInfo = await connection.getAccountInfo(userAccount);
+  if (!uaInfo) throw new Error("Deposit USDC first — no margin account yet");
+  const ua: any = program.coder.accounts.decode("userAccount", uaInfo.data);
+  const available = Number(ua.availableCollateral) / ONE;
+  const needed = opts.marginPerLevel * opts.levels * 2;
+  if (available + 1e-6 < needed) {
+    throw new Error(
+      `Need $${needed.toLocaleString()} available, have $${available.toLocaleString()}`
+    );
+  }
+
+  const txs: Transaction[] = [];
+  if (!(await connection.getAccountInfo(openOrders))) {
+    const ix = await program.methods
+      .createOpenOrdersAccount()
+      .accounts({
+        signer: wallet.publicKey,
+        openOrdersAccount: openOrders,
+        market: market.address,
+        systemProgram: new PublicKey("11111111111111111111111111111111"),
+      })
+      .instruction();
+    txs.push(new Transaction().add(ix));
+  }
+
+  const build = async (side: "long" | "short", limit: number) => {
+    const margin = Math.round(opts.marginPerLevel * ONE);
+    const size = (opts.marginPerLevel * leverage * 0.98) / limit;
+    const ix = await program.methods
+      .placePerpOrder(
+        market.pair,
+        new BN(Math.round(limit * PRICE_SCALE)),
+        new BN(Math.round(size * ONE)),
+        { [side === "long" ? "bid" : "ask"]: {} } as any,
+        { [side]: {} } as any,
+        new BN(margin),
+        { limitOrder: {} } as any,
+        new BN(Math.floor(Math.random() * 2 ** 40))
+      )
+      .accounts({
+        owner: wallet.publicKey,
+        config: CONFIG,
+        quoteMint: market.quoteMint,
+        baseMint: market.baseMint,
+        market: market.address,
+        userAccount,
+        userPosition,
+        openOrdersAccount: openOrders,
+        requestQueue: market.requestQueue,
+        priceUpdate: market.feedAccount,
+        systemProgram: new PublicKey("11111111111111111111111111111111"),
+      })
+      .instruction();
+    txs.push(new Transaction().add(ix));
+  };
+
+  for (let i = 0; i < opts.levels; i++) {
+    const bps = opts.spreadBps * (i + 1);
+    const bid = opts.oraclePrice * (1 - bps / 10_000);
+    const ask = opts.oraclePrice * (1 + bps / 10_000);
+    await build("long", bid);
+    await build("short", ask);
+  }
+
+  const signatures = await signAndSend(wallet, txs);
+  return { signatures, leverage, orders: opts.levels * 2, locked: needed };
+}
+
+/** Cancel every resting/pending order in one batched signature. */
+export async function cancelAllOrders(
+  wallet: WalletLike,
+  market: MarketRef = SOL_MARKET
+) {
+  const program = getProgram(wallet);
+  const { userAccount, openOrders } = userPdas(wallet.publicKey, market);
+  const info = await connection.getAccountInfo(openOrders);
+  if (!info) return { canceled: 0, signatures: [] as string[] };
+  const orders = decodeOpenOrders(info.data);
+  if (!orders.length) return { canceled: 0, signatures: [] as string[] };
+
+  const txs: Transaction[] = [];
+  for (const order of orders) {
+    const ix = await program.methods
+      .cancelOrder(new BN(order.clientOrderId))
+      .accounts({
+        user: wallet.publicKey,
+        market: market.address,
+        requestQueue: market.requestQueue,
+        userGlobalAccount: userAccount,
+        openOrdersAccount: openOrders,
+      })
+      .instruction();
+    txs.push(new Transaction().add(ix));
+  }
+  const signatures = await signAndSend(wallet, txs);
+  return { canceled: orders.length, signatures };
 }

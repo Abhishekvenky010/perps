@@ -149,26 +149,28 @@ function metaFromAccount(publicKey: PublicKey, a: any): MarketMeta {
 }
 
 /**
- * All markets the program owns, de-duplicated by pair. Earlier devnet
- * deployments left a stale SOL-PERP behind; the canonical one (the market in
- * `devnet.json`) always wins.
+ * All markets the program owns. Keyed by address, because the same pair can be
+ * listed twice on different base mints (that is the point of permissionless
+ * listing). Only the legacy SOL-PERP duplicate is collapsed in favour of the
+ * canonical market in `devnet.json`.
  */
 export async function fetchMarkets(): Promise<MarketMeta[]> {
   const program = getProgram();
   const all = (await program.account.market.all([
     { dataSize: MARKET_ACCOUNT_SIZE },
   ])) as any[];
-  const byPair = new Map<string, MarketMeta>();
+  const byAddress = new Map<string, MarketMeta>();
   for (const { publicKey, account } of all) {
     const meta = metaFromAccount(publicKey, account);
-    const existing = byPair.get(meta.pair);
-    if (!existing) {
-      byPair.set(meta.pair, meta);
-      continue;
-    }
-    if (meta.address === CANONICAL_MARKET) byPair.set(meta.pair, meta);
+    byAddress.set(meta.address, meta);
   }
-  return [...byPair.values()].sort((a, b) =>
+  let list = [...byAddress.values()];
+  if (list.some((m) => m.address === CANONICAL_MARKET)) {
+    list = list.filter(
+      (m) => m.pair !== "SOL-PERP" || m.address === CANONICAL_MARKET
+    );
+  }
+  return list.sort((a, b) =>
     a.pair === "SOL-PERP" ? -1 : b.pair === "SOL-PERP" ? 1 : a.pair.localeCompare(b.pair)
   );
 }

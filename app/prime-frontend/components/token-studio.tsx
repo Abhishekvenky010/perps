@@ -243,6 +243,12 @@ export default function TokenStudio() {
               Market Studio
             </Link>
             <Link
+              href="/liquidity"
+              className="rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 text-[11px] text-white/55 transition-colors hover:text-white"
+            >
+              Liquidity
+            </Link>
+            <Link
               href="/app"
               className="rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 text-[11px] text-white/55 transition-colors hover:text-white"
             >

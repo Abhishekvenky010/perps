@@ -25,6 +25,8 @@ anyone can do permissionlessly.
 
 ![perpPrime market studio](docs/markets.png)
 
+![perpPrime maker desk](docs/liquidity.png)
+
 ![perpPrime control room](docs/control.png)
 
 ---
@@ -120,8 +122,9 @@ key, defaulting to the sandbox profile (2x cap, 10% breaker).
 
 ### Listing a mint created in the Token Studio
 
-`/create` makes a normal SPL mint with your wallet as authority and does not
-persist the mint keypair, so list it by public key instead:
+The `/markets` form can list any existing SPL mint by pasting its address. The
+CLI equivalent is below; `/create` does not persist the mint keypair, so pass
+the **public key**:
 
 ```bash
 PAIR=MYCOIN-PERP \
@@ -139,7 +142,8 @@ asset without a Pyth feed (most fresh memecoins) cannot be listed honestly.
 ### Providing liquidity
 
 perpPrime is a central limit order book, not an AMM: liquidity = resting maker
-orders collateralised in USDC.
+orders collateralised in USDC. The `/liquidity` maker desk does exactly this in
+the browser; the CLI equivalents are below.
 
 ```bash
 # one-shot: two-sided ladder + a taker fill (uses keys/devnet-mm2.json)
@@ -203,7 +207,9 @@ programs/perp-prime/        Anchor program
 app/prime-frontend/         Next.js 16 app
   app/page.tsx              landing page (live Pyth + vault reads)
   app/app/page.tsx          trading terminal route
-  app/markets/page.tsx      Market Studio: live listings + Pyth feed catalog
+  app/markets/page.tsx      Market Studio: list a market + feed catalog
+  app/create/page.tsx       Token Studio: wallet-signed SPL mint + metadata
+  app/liquidity/page.tsx    maker desk: deposit + two-sided quote ladder
   app/control/page.tsx      Control Room: stress lab, oracle attestation, cranks
   components/landing/       marketing sections, safety pillars, ticker, footer
   components/terminal.tsx   terminal shell + market selector + wallet wiring
@@ -213,7 +219,11 @@ app/prime-frontend/         Next.js 16 app
   components/account-panel.tsx collateral, position, health, close
   lib/perp.ts               Anchor client + account decoding
   lib/markets.ts            on-chain market discovery, Pyth feed catalog
+  lib/launch.ts             browser-side initialize_market + mint builder
+  components/list-market-form.tsx  wallet-signed listing form
+  components/liquidity-panel.tsx   batched maker quotes + deposits
   app/api/faucet/           devnet USDC mint + SOL airdrop
+  app/api/price/            one-shot Pyth bootstrap for a freshly listed feed
 keeper/pyth-keeper.ts       Hermes → Pyth push-oracle PDA (one feed per process)
 keeper/cranker.ts           discovers all markets; requests + fill events
 keeper/market-maker.ts      multi-level demo liquidity around the Pyth mark
@@ -256,6 +266,7 @@ NEXT_PUBLIC_RPC_URL=https://devnet.helius-rpc.com/?api-key=...
 
 ```bash
 # a) Pyth push-oracle updates (Hermes → devnet), one process per feed
+#    pnpm demo starts SOL, PYTH, BTC, ETH and WBTC so any catalog market is live
 PYTH_API_KEY=... npx tsx keeper/pyth-keeper.ts
 PYTH_API_KEY=... FEED_ID=0bbf28e9a841a1cc788f6a361b17ca072d0ea3098a1e5df1c3922d06719579ff \
   npx tsx keeper/pyth-keeper.ts
@@ -274,6 +285,8 @@ pnpm --filter prime-frontend dev
 #    landing        http://localhost:3000
 #    terminal       http://localhost:3000/app
 #    market studio  http://localhost:3000/markets
+#    token studio   http://localhost:3000/create
+#    maker desk     http://localhost:3000/liquidity
 #    control room   http://localhost:3000/control
 ```
 
@@ -283,7 +296,35 @@ Or start the bots and frontend together:
 pnpm demo
 ```
 
-### 3. Trade in the UI
+### 3. List a market from the UI
+
+Open `http://localhost:3000/markets`, connect a wallet and use **List a
+market**:
+
+1. Pick a Pyth feed (the catalog is limited to feeds this deployment can
+   verify) and a pair label.
+2. Choose the base mint: a fresh 6-decimal synthetic mint, or paste a mint made
+   in `/create`.
+3. Set the leverage cap (2x/5x/10x) and the circuit-breaker band.
+4. Sign once. The market, request queue, event queue and both books are PDAs;
+   the form then calls `/api/price` to post the first Pyth update.
+
+The market appears in the Studio, terminal and maker desk within one block.
+A fresh token with no Pyth feed cannot be listed honestly — the program checks
+the feed id on every posted price.
+
+### 4. Quote liquidity from the UI
+
+Open `http://localhost:3000/liquidity` and pick a market:
+
+1. Use the faucet, then deposit USDC collateral.
+2. Set collateral per level, half-spread and levels per side. Leverage is
+   clamped to the market's `max_leverage_bps`.
+3. **Quote** signs all bids and asks in one batch. Bids are longs, asks are
+   shorts; each locks isolated margin.
+4. Resting quotes show in the table and can be cancelled in one batch.
+
+### 5. Trade in the UI
 
 Open `http://localhost:3000/app`.
 
@@ -299,7 +340,7 @@ Open `http://localhost:3000/app`.
    entry, PnL and liquidation price update in the terminal.
 7. **Close position at market** settles at the live Pyth price.
 
-### 4. Prove the pipeline from the CLI
+### 6. Prove the pipeline from the CLI
 
 `tests/devnet-ui-trade.ts` performs the exact UI path — deposit, place a market
 order, wait for the external cranker, then read the settled position — without

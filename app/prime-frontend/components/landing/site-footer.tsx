@@ -41,6 +41,11 @@ export function SiteFooter() {
                 </Link>
               </li>
               <li>
+                <Link href="/liquidity" className="hover:text-white">
+                  Liquidity
+                </Link>
+              </li>
+              <li>
                 <Link href="/control" className="hover:text-white">
                   Control room
                 </Link>

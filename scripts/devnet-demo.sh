@@ -39,6 +39,19 @@ if [[ -n "${PYTH_API_KEY:-}" ]]; then
   FEED_ID=0bbf28e9a841a1cc788f6a361b17ca072d0ea3098a1e5df1c3922d06719579ff \
     npx tsx keeper/pyth-keeper.ts >"$LOG_DIR/pyth-keeper-pyth.log" 2>&1 &
   pids+=($!)
+
+  # Every feed in the Studio catalog stays fresh, so a market listed from the
+  # UI is tradeable immediately instead of going stale after one bootstrap post.
+  for pair in \
+    "BTC:e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43" \
+    "ETH:ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace" \
+    "WBTC:c9d8b075a5c69303365ae23633d4e085199bf5c520a3b90fed1322a0342ffc33"; do
+    sym=${pair%%:*}
+    feed=${pair#*:}
+    echo "→ pyth keeper (${sym}/USD)"
+    FEED_ID=$feed npx tsx keeper/pyth-keeper.ts >"$LOG_DIR/pyth-keeper-$(echo $sym | tr A-Z a-z).log" 2>&1 &
+    pids+=($!)
+  done
 else
   echo "! PYTH_API_KEY is not set — skipping the price keeper."
   echo "  The program rejects prices older than 60s, so trading will fail"
