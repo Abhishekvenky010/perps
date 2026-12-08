@@ -5,12 +5,17 @@ import { TokenBadge } from "./token-badge";
 export type SymbolProps = {
   pair?: string;
   isolated?: boolean;
+  image?: string;
 };
 
-export function Symbol({ pair = "SOL-PERP", isolated = true }: SymbolProps) {
+export function Symbol({
+  pair = "SOL-PERP",
+  isolated = true,
+  image,
+}: SymbolProps) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <TokenBadge pair={pair} size={22} />
+      <TokenBadge pair={pair} size={22} image={image} />
       <span className="text-[13px] font-semibold tracking-tight text-white/90">
         {pair}
       </span>

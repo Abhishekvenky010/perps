@@ -5,7 +5,8 @@ import Link from "next/link";
 import { PublicKey } from "@solana/web3.js";
 import { connection, decodePriceUpdate, getProgram } from "@/lib/perp";
 import ListMarketForm from "@/components/list-market-form";
-import { TokenBadge } from "@/components/token-badge";
+import { TokenBadge, baseSymbol } from "@/components/token-badge";
+import { useCoinGeckoMarkets } from "@/lib/coingecko";
 import {
   FEED_CATALOG,
   feedCapacity,
@@ -32,6 +33,7 @@ const fmtUsd = (n: number) =>
 function ListingCard({
   pair,
   meta,
+  image,
   mark,
   positions,
   openInterest,
@@ -41,6 +43,7 @@ function ListingCard({
 }: {
   pair: string;
   meta: MarketMeta;
+  image?: string;
   mark: number;
   positions: number;
   openInterest: number;
@@ -55,7 +58,7 @@ function ListingCard({
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <TokenBadge pair={pair} size={24} />
+            <TokenBadge pair={pair} size={24} image={image} />
             <h3 className="text-[16px] font-semibold tracking-tight">{pair}</h3>
             <span
               className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.08em] ${
@@ -163,6 +166,7 @@ function ListingCard({
 
 export default function MarketStudio() {
   const [markets, setMarkets] = useState<MarketMeta[]>([]);
+  const cgMarkets = useCoinGeckoMarkets(markets.map((m) => m.pair));
   const [stats, setStats] = useState<Record<string, Stat>>({});
   const [error, setError] = useState<string | null>(null);
   const [selectedFeed, setSelectedFeed] = useState("");
@@ -371,6 +375,7 @@ export default function MarketStudio() {
                   key={m.address}
                   pair={m.pair}
                   meta={m}
+                  image={cgMarkets[baseSymbol(m.pair)]?.image}
                   mark={stat?.mark ?? (m.bookPriced ? m.lastPrice : m.lastOraclePrice)}
                   positions={stat?.positions ?? 0}
                   openInterest={stat?.openInterest ?? 0}

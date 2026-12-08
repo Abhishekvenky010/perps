@@ -79,6 +79,32 @@ export function buildMetadataUri(draft: TokenDraft): string {
 export const byteLength = (value: string) =>
   new TextEncoder().encode(value).length;
 
+/**
+ * Browser-only: downscale a picked image file to a small JPEG data URL
+ * (max 256px) suitable for the local /api/upload route. Anything larger is
+ * shrunk here so the metadata URI stays well under the on-chain cap.
+ */
+export async function fileToImageDataUrl(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("Please choose an image file (PNG, JPG or WebP)");
+  }
+  const bitmap = await createImageBitmap(file);
+  const max = 256;
+  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const w = Math.max(1, Math.round(bitmap.width * scale));
+  const h = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Image processing is not available in this browser");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  bitmap.close();
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
+
 /** Human-readable validation shared by the form and the CLI. */
 export function validateDraft(draft: TokenDraft): string | null {
   const name = draft.name.trim();

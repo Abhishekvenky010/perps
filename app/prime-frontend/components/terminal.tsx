@@ -10,7 +10,8 @@ import { OrdersActivity } from "./orders-activity";
 import { PriceChart } from "./price-chart";
 import { TradeForm } from "./trade-form";
 import { Symbol } from "./symbol";
-import { TokenBadge } from "./token-badge";
+import { TokenBadge, baseSymbol } from "./token-badge";
+import { useCoinGeckoMarkets } from "@/lib/coingecko";
 import { appendTick, loadTicks, type Tick } from "@/lib/history";
 import {
   cancelOrders,
@@ -73,6 +74,8 @@ export default function Terminal() {
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>(null);
   const [markets, setMarkets] = useState<MarketMeta[]>([]);
+  // Display-only CoinGecko logos for catalog assets (never settlement).
+  const cgMarkets = useCoinGeckoMarkets(markets.map((m) => m.pair));
   const [marketAddress, setMarketAddress] = useState(MARKET.toBase58());
 
   const selected = markets.find((m) => m.address === marketAddress) ?? null;
@@ -438,7 +441,11 @@ export default function Terminal() {
                     : "border-white/[0.08] bg-white/[0.02] text-white/50 hover:text-white/80"
                 }`}
               >
-                <TokenBadge pair={m.pair} size={16} />
+                <TokenBadge
+                  pair={m.pair}
+                  size={16}
+                  image={cgMarkets[baseSymbol(m.pair)]?.image}
+                />
                 <span className={active ? "font-semibold" : ""}>{m.pair}</span>
                 {px > 0 && (
                   <span className="pp-mono text-white/45">${fmtPrice(px)}</span>
@@ -495,7 +502,10 @@ export default function Terminal() {
             <section className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0e1015]">
               <div className="flex flex-wrap items-start justify-between gap-4 px-4 pb-2 pt-3.5">
                 <div>
-                  <Symbol pair={marketRef.pair} />
+                  <Symbol
+                    pair={marketRef.pair}
+                    image={cgMarkets[baseSymbol(marketRef.pair)]?.image}
+                  />
                   <div className="mt-1.5 flex items-baseline gap-3">
                     <span className="pp-mono text-[27px] font-medium leading-none tracking-tight text-white">
                       ${fmtPrice(price)}

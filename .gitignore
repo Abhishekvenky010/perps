@@ -9,3 +9,8 @@ keys/
 .env
 .surfpool
 .env*.local
+
+# Token Studio image uploads (local demo server files)
+
+# Token Studio uploads served by app/uploads route
+app/prime-frontend/.uploads/

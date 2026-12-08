@@ -39,11 +39,14 @@ export function TokenBadge({
   pair,
   symbol,
   size = 22,
+  image,
 }: {
   /** Market pair ("SOL-PERP") or bare symbol ("SOL"). */
   pair?: string;
   symbol?: string;
   size?: number;
+  /** CoinGecko logo URL; falls back to the gradient glyph when absent. */
+  image?: string;
 }) {
   const base = baseSymbol(symbol ?? pair ?? "");
   const style = styleFor(base);
@@ -61,7 +64,17 @@ export function TokenBadge({
         letterSpacing: isGlyph ? 0 : "0.02em",
       }}
     >
-      {style.label}
+      {image ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={image}
+          alt=""
+          className="h-full w-full rounded-full object-cover"
+          loading="lazy"
+        />
+      ) : (
+        style.label
+      )}
     </span>
   );
 }

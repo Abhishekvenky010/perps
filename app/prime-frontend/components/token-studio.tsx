@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { ImagePlus, Loader2 } from "lucide-react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { Transaction } from "@solana/web3.js";
@@ -10,6 +11,7 @@ import {
   buildCreateTokenTransactions,
   buildMetadataUri,
   byteLength,
+  fileToImageDataUrl,
   validateDraft,
 } from "@/lib/token";
 import type { TokenDraft } from "@/lib/token";
@@ -84,6 +86,34 @@ export default function TokenStudio() {
   const [supply, setSupply] = useState("1000000000");
   const [description, setDescription] = useState("");
   const [image, setImage] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  // Upload a picked image file: downscale in-browser, POST to the local
+  // demo server (/api/upload), and use the returned URL as the metadata
+  // image. Paste-an-URL above keeps working for externally hosted images.
+  const onPickFile = async (file: File | undefined) => {
+    if (!file) return;
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const dataUrl = await fileToImageDataUrl(file);
+      const res = await fetch("/api/upload", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dataUrl }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error ?? `upload failed (${res.status})`);
+      setImage(body.url as string);
+    } catch (e: any) {
+      setUploadError(e?.message ?? "image upload failed");
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
   const [metadataUri, setMetadataUri] = useState("");
   const [revoke, setRevoke] = useState(true);
 
@@ -354,13 +384,46 @@ export default function TokenStudio() {
                   className={inputClass}
                 />
               </Field>
-              <Field label="Image URL" hint="optional · https">
-                <input
-                  value={image}
-                  onChange={(e) => setImage(e.target.value)}
-                  placeholder="https://…/logo.png"
-                  className={inputClass}
-                />
+              <Field label="Image" hint="upload a file or paste a URL">
+                <div className="flex items-center gap-2">
+                  {image && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={image}
+                      alt=""
+                      className="h-9 w-9 shrink-0 rounded-full border border-white/10 object-cover"
+                    />
+                  )}
+                  <input
+                    value={image}
+                    onChange={(e) => setImage(e.target.value)}
+                    placeholder="https://…/logo.png"
+                    className={inputClass}
+                  />
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => void onPickFile(e.target.files?.[0])}
+                  />
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => fileRef.current?.click()}
+                    className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.09] bg-white/[0.04] px-3 text-[12px] font-semibold text-white/70 transition-colors hover:border-[#22f26c]/40 hover:text-white disabled:opacity-50"
+                  >
+                    {uploading ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <ImagePlus size={14} />
+                    )}
+                    {uploading ? "Uploading…" : "Upload"}
+                  </button>
+                </div>
+                {uploadError && (
+                  <p className="mt-1.5 text-[11px] text-rose-300">{uploadError}</p>
+                )}
               </Field>
               <Field
                 label="Metadata URI"
