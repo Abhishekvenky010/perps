@@ -1,5 +1,5 @@
 {
-  "address": "9ANPbgLTux8LZrwMSVgxiXMc4wvWH5mmzHdbdxR7E6ik",
+  "address": "9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T",
   "metadata": {
     "name": "perp_prime",
     "version": "0.1.0",
@@ -2186,21 +2186,36 @@
     },
     {
       "code": 6037,
+      "name": "MaxLeverageExceeded",
+      "msg": "Requested leverage exceeds this market's sandbox cap"
+    },
+    {
+      "code": 6038,
+      "name": "CircuitBreakerTripped",
+      "msg": "Circuit breaker: price moved too far in one step; new exposure paused"
+    },
+    {
+      "code": 6039,
+      "name": "OracleRequired",
+      "msg": "Market is order-book priced: use a limit order and seed liquidity first"
+    },
+    {
+      "code": 6040,
       "name": "PositionHealthy",
       "msg": "Position is healthy and cannot be liquidated"
     },
     {
-      "code": 6038,
+      "code": 6041,
       "name": "NothingToClose",
       "msg": "Nothing to close"
     },
     {
-      "code": 6039,
+      "code": 6042,
       "name": "InvalidMarginConfig",
       "msg": "Invalid margin configuration"
     },
     {
-      "code": 6040,
+      "code": 6043,
       "name": "BadDebt",
       "msg": "Bad debt: equity exhausted"
     }
@@ -2384,17 +2399,19 @@
           },
           {
             "name": "max_leverage_bps",
-            "type": "u64",
             "docs": [
-              "Pre-market sandbox: maximum leverage scaled by 10_000. 20_000 == 2x."
-            ]
+              "Pre-market sandbox: maximum leverage scaled by 10_000.",
+              "20_000 == 2x, 100_000 == 10x. Enforced at order placement."
+            ],
+            "type": "u64"
           },
           {
             "name": "circuit_breaker_bps",
-            "type": "u64",
             "docs": [
-              "Pre-market sandbox: reject new exposure on a larger single-step move. 0 disables."
-            ]
+              "Pre-market sandbox: reject new exposure when the mark moves more than",
+              "this many bps in a single observation. 0 disables the breaker."
+            ],
+            "type": "u64"
           }
         ]
       }

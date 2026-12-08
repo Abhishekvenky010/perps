@@ -52,6 +52,8 @@ export type MarketRef = {
   bids: PublicKey;
   asks: PublicKey;
   feedAccount: PublicKey;
+  /** True when the last trade is the mark (no Pyth feed). */
+  bookPriced: boolean;
 };
 
 export const SOL_MARKET: MarketRef = {
@@ -64,6 +66,7 @@ export const SOL_MARKET: MarketRef = {
   bids: BIDS,
   asks: ASKS,
   feedAccount: FEED_ACCOUNT,
+  bookPriced: false,
 };
 
 export type WalletLike = {
@@ -115,6 +118,24 @@ export function decodePriceUpdate(data: Buffer) {
 }
 
 export async function fetchOracle(market: MarketRef = SOL_MARKET) {
+  // Book-priced markets have no Pyth feed: the last trade is the mark. A new
+  // listing has no mark until the creator seeds liquidity, so callers should
+  // treat the thrown error as "price discovery in progress".
+  if (market.bookPriced || market.feedAccount.equals(PublicKey.default)) {
+    const program = getProgram();
+    const account: any = await program.account.market.fetch(market.address);
+    const price = Number(account.lastPrice) / PRICE_SCALE;
+    if (!(price > 0)) {
+      throw new Error(
+        "No trade yet — the creator must seed the first quote on the maker desk"
+      );
+    }
+    return {
+      price,
+      conf: 0,
+      publishTime: Number(account.lastTradedTs ?? 0),
+    };
+  }
   const info = await connection.getAccountInfo(market.feedAccount);
   if (!info) throw new Error("Pyth price account not found");
   return decodePriceUpdate(info.data);
@@ -420,16 +441,21 @@ export async function placeOrder(
 
   const { side, marginUsdc, leverage, oraclePrice } = opts;
   const isLimit = typeof opts.limitPrice === "number" && opts.limitPrice > 0;
+  if (market.bookPriced && !isLimit) {
+    throw new Error(
+      "This market is priced by its order book — use a limit price"
+    );
+  }
   const slippage = 0.005;
   const limit = isLimit
     ? (opts.limitPrice as number)
     : side === "long"
     ? oraclePrice * (1 + slippage)
     : oraclePrice * (1 - slippage);
-  // Leave 2% headroom: the program recomputes the initial-margin requirement
-  // from the live mark at execution, which can differ slightly from the quote
-  // the user saw. Without the buffer a 10x order can fail by a few units.
-  const size = (marginUsdc * leverage * 0.98) / (isLimit ? limit : oraclePrice);
+  // Size against the mark, not the limit: the program's leverage cap uses the
+  // mark, so a limit far from it must not disguise real leverage. Leave 2%
+  // headroom for the mark moving between quote and execution.
+  const size = (marginUsdc * leverage * 0.98) / oraclePrice;
   const clientOrderId = Math.floor(Math.random() * 2 ** 40);
 
   await program.methods
@@ -453,7 +479,8 @@ export async function placeOrder(
       userPosition,
       openOrdersAccount: openOrders,
       requestQueue: market.requestQueue,
-      priceUpdate: market.feedAccount,
+      // The program ignores this account on book-priced markets.
+      priceUpdate: market.bookPriced ? CONFIG : market.feedAccount,
       systemProgram: new PublicKey("11111111111111111111111111111111"),
     })
     .rpc();
@@ -480,7 +507,7 @@ export async function closePosition(
       baseMint: market.baseMint,
       config: CONFIG,
       quoteMint: market.quoteMint,
-      priceUpdate: market.feedAccount,
+      priceUpdate: market.bookPriced ? CONFIG : market.feedAccount,
     })
     .rpc();
 }
@@ -664,7 +691,9 @@ export async function placeQuoteLadder(
 
   const build = async (side: "long" | "short", limit: number) => {
     const margin = Math.round(opts.marginPerLevel * ONE);
-    const size = (opts.marginPerLevel * leverage * 0.98) / limit;
+    // Size against the reference mark so the program's mark-based leverage
+    // check passes at every rung of the ladder.
+    const size = (opts.marginPerLevel * leverage * 0.98) / opts.oraclePrice;
     const ix = await program.methods
       .placePerpOrder(
         market.pair,
@@ -686,7 +715,7 @@ export async function placeQuoteLadder(
         userPosition,
         openOrdersAccount: openOrders,
         requestQueue: market.requestQueue,
-        priceUpdate: market.feedAccount,
+        priceUpdate: market.bookPriced ? CONFIG : market.feedAccount,
         systemProgram: new PublicKey("11111111111111111111111111111111"),
       })
       .instruction();

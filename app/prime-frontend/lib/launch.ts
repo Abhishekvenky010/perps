@@ -64,7 +64,10 @@ export const marketPdas = {
 
 export type ListMarketInput = {
   pair: string;
+  /** 64 hex chars, or empty when `bookPriced` lists without an oracle. */
   feedId: string;
+  /** Price off the order book instead of Pyth (new-token sandbox mode). */
+  bookPriced?: boolean;
   /** Leave empty to mint a fresh 6-decimal base mint for this market. */
   baseMint?: string;
   /** Maximum leverage in multiples (2, 5, 10). */
@@ -118,7 +121,15 @@ export async function listMarket(
   wallet: WalletLike,
   input: ListMarketInput
 ): Promise<ListMarketResult> {
-  assertFeedId(input.feedId);
+  const bookPriced = !!input.bookPriced;
+  if (bookPriced) {
+    // The on-chain program only allows 2x when there is no oracle.
+    if (input.maxLeverage !== 2) {
+      throw new Error("Book-priced markets are capped at 2x");
+    }
+  } else {
+    assertFeedId(input.feedId);
+  }
   const pair = input.pair.trim().toUpperCase();
   if (!/^[A-Z0-9][A-Z0-9-]{1,15}$/.test(pair)) {
     throw new Error("Pair must be 2–16 characters: letters, digits, hyphen");
@@ -167,7 +178,9 @@ export async function listMarket(
   const initTx: Transaction = await program.methods
     .initializeMarket(
       pair,
-      new PublicKey(Buffer.from(input.feedId, "hex")),
+      bookPriced
+        ? PublicKey.default
+        : new PublicKey(Buffer.from(input.feedId, "hex")),
       new BN(0),
       new BN(1_000_000_000),
       new BN(initialBps),

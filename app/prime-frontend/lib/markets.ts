@@ -38,6 +38,8 @@ export type MarketMeta = {
   asks: string;
   feedId: string;
   feedAccount: string;
+  /** True when the market has no Pyth feed and prices off its own book. */
+  bookPriced: boolean;
   initialBps: number;
   maintenanceBps: number;
   /** Sandbox leverage cap, scaled by 10_000 (20_000 == 2x). */
@@ -127,6 +129,7 @@ function metaFromAccount(publicKey: PublicKey, a: any): MarketMeta {
   const feedId = Buffer.from((a.oraclePriceFeed as PublicKey).toBytes()).toString(
     "hex"
   );
+  const bookPriced = (a.oraclePriceFeed as PublicKey).equals(PublicKey.default);
   return {
     address: publicKey.toBase58(),
     pair: a.pair as string,
@@ -137,7 +140,10 @@ function metaFromAccount(publicKey: PublicKey, a: any): MarketMeta {
     bids: (a.bids as PublicKey).toBase58(),
     asks: (a.asks as PublicKey).toBase58(),
     feedId,
-    feedAccount: priceFeedPda(feedId).toBase58(),
+    feedAccount: bookPriced
+      ? PublicKey.default.toBase58()
+      : priceFeedPda(feedId).toBase58(),
+    bookPriced,
     initialBps: Number(a.initialMarginRate),
     maintenanceBps: Number(a.maintainenceMargin),
     maxLeverageBps: Number(a.maxLeverageBps),
@@ -195,6 +201,7 @@ export function toMarketRef(m: MarketMeta): MarketRef {
     bids: new PublicKey(m.bids),
     asks: new PublicKey(m.asks),
     feedAccount: new PublicKey(m.feedAccount),
+    bookPriced: m.bookPriced,
   };
 }
 

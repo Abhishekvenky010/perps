@@ -498,15 +498,15 @@ export default function TokenStudio() {
                 perp listing
               </div>
               <p className="mt-2 text-[11px] leading-relaxed text-white/45">
-                A new token has no Pyth feed, so it cannot be priced by the perp
-                engine yet. Listing a perp market requires a verifiable feed —
-                perpPrime never fakes an oracle price.
+                New tokens without a Pyth feed can still launch in the
+                pre-market sandbox. Their price comes from filled limit orders,
+                with 2x leverage and a circuit breaker enforced on-chain.
               </p>
               <Link
                 href="/markets"
                 className="mt-3 inline-block text-[11px] text-[#ffc77a] hover:text-white"
               >
-                See feeds available to list →
+                Open Market Studio →
               </Link>
             </div>
           </aside>
@@ -527,6 +527,12 @@ export default function TokenStudio() {
                 </h2>
               </div>
               <div className="flex gap-2">
+                <Link
+                  href={`/markets?mint=${encodeURIComponent(result.mint)}&pair=${encodeURIComponent(`${result.symbol}-PERP`)}`}
+                  className="rounded-lg border border-[#ffb347]/30 px-3 py-1.5 text-[11px] text-[#ffc77a] hover:bg-[#ffb347]/10"
+                >
+                  List perp market →
+                </Link>
                 <a
                   href={explorer(result.mint)}
                   target="_blank"

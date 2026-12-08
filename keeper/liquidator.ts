@@ -32,6 +32,7 @@ const VAULT = pda.vault();
 const INSURANCE_FUND = pda.insuranceFund();
 
 const INTERVAL = Number(process.env.LIQ_INTERVAL ?? 20_000);
+const MARKET_REFRESH = 20_000;
 const DRY = process.env.LIQ_DRY === "1";
 const PRICE_SCALE = 1_000_000_000;
 const ONE = 1_000_000;
@@ -52,6 +53,8 @@ type MarketCtx = {
   quoteMint: PublicKey;
   feedAccount: PublicKey;
   maintenanceBps: number;
+  bookPriced: boolean;
+  lastPrice: number;
 };
 
 /** Mirrors `risk::is_liquidatable` in quote units. */
@@ -71,17 +74,26 @@ function riskOf(
 async function discoverMarkets(program: any): Promise<MarketCtx[]> {
   // Current layout only; pre-sandbox 401-byte accounts cannot deserialize.
   const all = await program.account.market.all([{ dataSize: MARKET_ACCOUNT_SIZE }]);
-  return (all as any[]).map(({ publicKey, account }) => ({
-    address: publicKey,
-    pair: account.pair,
-    baseMint: account.baseMint,
-    quoteMint: account.quoteMint,
-    feedAccount: getPriceFeedAccountForProgram(
-      0,
-      Buffer.from(account.oraclePriceFeed.toBuffer())
-    ),
-    maintenanceBps: Number(account.maintainenceMargin),
-  }));
+  return (all as any[]).map(({ publicKey, account }) => {
+    const bookPriced = (account.oraclePriceFeed as PublicKey).equals(
+      PublicKey.default
+    );
+    return {
+      address: publicKey,
+      pair: account.pair,
+      baseMint: account.baseMint,
+      quoteMint: account.quoteMint,
+      feedAccount: bookPriced
+        ? publicKey
+        : getPriceFeedAccountForProgram(
+            0,
+            Buffer.from(account.oraclePriceFeed.toBuffer())
+          ),
+      maintenanceBps: Number(account.maintainenceMargin),
+      bookPriced,
+      lastPrice: Number(account.lastPrice) / PRICE_SCALE,
+    };
+  });
 }
 
 async function main() {
@@ -107,8 +119,9 @@ async function main() {
     log(`funded keeper ${keeper.publicKey.toBase58()} (${sig.slice(0, 8)}…)`);
   }
 
-  const markets = await discoverMarkets(program);
+  let markets = await discoverMarkets(program);
   if (markets.length === 0) throw new Error("no markets found on program");
+  let marketsRefreshedAt = Date.now();
   const quoteMint = markets[0].quoteMint as PublicKey;
 
   const ata = await getOrCreateAssociatedTokenAccount(
@@ -127,12 +140,39 @@ async function main() {
 
   for (;;) {
     try {
+      if (Date.now() - marketsRefreshedAt >= MARKET_REFRESH) {
+        const discovered = await discoverMarkets(program);
+        const known = new Set(markets.map((market) => market.address.toBase58()));
+        const added = discovered.filter(
+          (market) => !known.has(market.address.toBase58())
+        );
+        markets = discovered;
+        marketsRefreshedAt = Date.now();
+        if (added.length > 0) {
+          log(`discovered new market(s): ${added.map((m) => m.pair).join(", ")}`);
+        }
+      }
+
       const allPositions = (await program.account.userPosition.all()) as any[];
 
       for (const market of markets) {
-        let price: Awaited<ReturnType<typeof fetchPythPrice>>;
+        let price: { price: number };
         try {
-          price = await fetchPythPrice(env.connection, market.feedAccount);
+          // Book-priced listings settle at their last trade; there is no Pyth
+          // account to read. Refresh the market account so the mark is current.
+          if (market.bookPriced) {
+            const account: any = await program.account.market.fetch(
+              market.address
+            );
+            market.lastPrice = Number(account.lastPrice) / PRICE_SCALE;
+            if (!(market.lastPrice > 0)) {
+              log(`${market.pair} · no trade yet, waiting for the creator`);
+              continue;
+            }
+            price = { price: market.lastPrice };
+          } else {
+            price = await fetchPythPrice(env.connection, market.feedAccount);
+          }
         } catch (e: any) {
           log(`${market.pair} · mark unavailable: ${e?.message ?? e}`);
           continue;

@@ -119,6 +119,9 @@ pub enum ErrorCode {
     #[msg("Circuit breaker: price moved too far in one step; new exposure paused")]
     CircuitBreakerTripped,
 
+    #[msg("Market is order-book priced: use a limit order and seed liquidity first")]
+    OracleRequired,
+
     #[msg("Position is healthy and cannot be liquidated")]
     PositionHealthy,
 

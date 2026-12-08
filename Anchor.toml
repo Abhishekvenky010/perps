@@ -6,10 +6,10 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-perp_prime = "9ANPbgLTux8LZrwMSVgxiXMc4wvWH5mmzHdbdxR7E6ik"
+perp_prime = "9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T"
 
 [programs.devnet]
-perp_prime = "9ANPbgLTux8LZrwMSVgxiXMc4wvWH5mmzHdbdxR7E6ik"
+perp_prime = "9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T"
 
 [registry]
 url = "https://api.apr.dev"

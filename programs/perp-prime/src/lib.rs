@@ -11,7 +11,7 @@ pub use constants::*;
 pub use handlers::*;
 pub use state::*;
 
-declare_id!("9ANPbgLTux8LZrwMSVgxiXMc4wvWH5mmzHdbdxR7E6ik");
+declare_id!("9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T");
 
 #[program]
 pub mod perp_prime {

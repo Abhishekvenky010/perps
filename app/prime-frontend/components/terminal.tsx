@@ -134,7 +134,7 @@ export default function Terminal() {
         setOracle(o);
         setHistory((h) => appendTick(slug, h, o.price));
       } catch (e) {
-        console.error("oracle", e);
+        if (!marketRef.bookPriced) console.error("oracle", e);
       }
     };
     tick();
@@ -235,14 +235,21 @@ export default function Terminal() {
   ) =>
     run("trade", async () => {
       if (!wallet) throw new Error("Connect a wallet first");
-      if (!oracle) throw new Error("Oracle price unavailable");
+      const mark = oracle?.price ?? limitPrice;
+      if (!mark) {
+        throw new Error(
+          marketRef.bookPriced
+            ? "Enter a launch price — this market has no trade yet"
+            : "Oracle price unavailable"
+        );
+      }
       await placeOrder(
         wallet,
         {
           side,
           marginUsdc: margin,
           leverage,
-          oraclePrice: oracle.price,
+          oraclePrice: mark,
           limitPrice,
         },
         marketRef
@@ -298,7 +305,11 @@ export default function Terminal() {
       return "Cancel requested — the crank removes it from the book.";
     });
 
-  const price = oracle?.price ?? snapshot?.market.oraclePrice ?? 0;
+  const price =
+    oracle?.price ??
+    (marketRef.bookPriced
+      ? snapshot?.market.lastPrice ?? 0
+      : snapshot?.market.oraclePrice ?? 0);
   const age = oracle
     ? Math.max(0, Math.floor(Date.now() / 1000) - oracle.publishTime)
     : null;
@@ -579,7 +590,8 @@ export default function Terminal() {
                 available={available}
                 maintenanceBps={maintenanceBps}
                 initialBps={initialBps}
-                disabled={!connected || !oracle}
+                bookPriced={marketRef.bookPriced}
+                disabled={!connected || (!oracle && !marketRef.bookPriced)}
                 busy={busy !== null}
                 onTrade={handleTrade}
               />

@@ -21,7 +21,6 @@ setDefaultResultOrder("ipv4first");
 
 import { ComputeBudgetProgram, PublicKey } from "@solana/web3.js";
 import { getPriceFeedAccountForProgram } from "@pythnetwork/pyth-solana-receiver";
-import devnet from "../app/prime-frontend/lib/devnet.json";
 import { anchor, loadEnv, pda } from "../tests/lib";
 
 const HEADER = 8; // anchor discriminator
@@ -44,6 +43,7 @@ type MarketCtx = {
   bids: PublicKey;
   asks: PublicKey;
   feed: PublicKey;
+  bookPriced: boolean;
 };
 
 function readQueue(data: Buffer) {
@@ -57,7 +57,12 @@ function readQueue(data: Buffer) {
 
 function ctxFromAccount(publicKey: PublicKey, account: any): MarketCtx {
   // `oracle_price_feed` stores the 32-byte Pyth feed id, not the price
-  // account. The canonical push-oracle PDA is derived from that id.
+  // account. The canonical push-oracle PDA is derived from that id. A zero
+  // feed means the market is order-book priced; the program ignores the
+  // price account, so the market itself is passed.
+  const bookPriced = (account.oraclePriceFeed as PublicKey).equals(
+    PublicKey.default
+  );
   const feedId = Buffer.from((account.oraclePriceFeed as PublicKey).toBytes());
   return {
     address: publicKey,
@@ -68,7 +73,10 @@ function ctxFromAccount(publicKey: PublicKey, account: any): MarketCtx {
     eventQueue: account.eventQueue,
     bids: account.bids,
     asks: account.asks,
-    feed: getPriceFeedAccountForProgram(0, feedId),
+    feed: bookPriced
+      ? publicKey
+      : getPriceFeedAccountForProgram(0, feedId),
+    bookPriced,
   };
 }
 
@@ -82,15 +90,11 @@ async function discoverMarkets(env: ReturnType<typeof loadEnv>) {
   // 417 bytes is the current Market layout; pre-sandbox accounts (401) are
   // still on devnet and would fail to deserialize.
   const all = await env.program.account.market.all([{ dataSize: 417 }]);
-  const byPair = new Map<string, MarketCtx>();
+  const byAddress = new Map<string, MarketCtx>();
   for (const { publicKey, account } of all as any[]) {
-    const ctx = ctxFromAccount(publicKey, account);
-    const existing = byPair.get(ctx.pair);
-    if (!existing || publicKey.toBase58() === devnet.market) {
-      byPair.set(ctx.pair, ctx);
-    }
+    byAddress.set(publicKey.toBase58(), ctxFromAccount(publicKey, account));
   }
-  return [...byPair.values()].sort((a, b) => a.pair.localeCompare(b.pair));
+  return [...byAddress.values()].sort((a, b) => a.pair.localeCompare(b.pair));
 }
 
 async function drainRequests(env: ReturnType<typeof loadEnv>, m: MarketCtx) {

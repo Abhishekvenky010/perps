@@ -67,6 +67,7 @@ fn process_fill<'info>(
 
     let price = get_price_from_order_id(max_bid.order_id);
     market.last_price = price;
+    market.last_traded_ts = Clock::get()?.unix_timestamp;
     market.last_funding_time = Clock::get()?.unix_timestamp as i128;
 
     emit_fill_event(
@@ -234,47 +235,74 @@ pub fn process_request(ctx:Context<ProcessRequest>,pair:String)->Result<()>{
     // Read the mark before matching so the sandbox circuit breaker can reject
     // a fill. Only new exposure is halted: cancels and liquidations must always
     // clear, which is also how a halted market re-anchors to a new price.
-    let oracle_price = oracle::read_price(
-        &ctx.accounts.price_update.to_account_info(),
-        market.oracle_price_feed.to_bytes(),
-    )?;
+    //
+    // A zero feed id means the market is order-book priced: the last traded
+    // price is the only mark the protocol has, and the creator's fresh quotes
+    // seed it. No Pyth account is read in that mode.
+    let is_book_priced = market.oracle_price_feed == Pubkey::default();
+    let oracle_price = if is_book_priced {
+        market.last_price
+    } else {
+        oracle::read_price(
+            &ctx.accounts.price_update.to_account_info(),
+            market.oracle_price_feed.to_bytes(),
+        )?
+    };
 
-    if taker_order.request_type == OPEN
-        && risk::circuit_breaker_tripped(
-            market.last_oracle_price,
-            oracle_price,
-            market.circuit_breaker_bps,
-        )
-    {
-        msg!(
-            "circuit breaker: mark {} vs last {} exceeds {} bps",
-            oracle_price,
-            market.last_oracle_price,
-            market.circuit_breaker_bps
-        );
-
-        // Reject this order, but never wedge the FIFO queue: a failed
-        // instruction would leave the same request at the head forever and
-        // block every cancel behind it. Emit a cancel event instead so the
-        // margin is refunded off the same path as a normal cancel.
-        let rejected_qty = open_orders_account
-            .find_order_by_order_id(taker_order.order_id)
-            .map(|idx| open_orders_account.orders[idx].quantity)
-            .unwrap_or(0);
-        let cancel_event = CancelEventPod::new(
-            taker_order.order_id,
-            pubkey_to_array(taker_order.user),
-            rejected_qty,
-        );
-        let item = EventQueueEntry {
-            raw: cast(cancel_event),
-            timestamp: Clock::get()?.unix_timestamp,
+    if taker_order.request_type == OPEN {
+        // On a book-priced market the trade prints at the resting maker's
+        // price, so that is what the breaker must measure. A limit order that
+        // does not cross is not a price observation and is always allowed.
+        let (reference, candidate, live) = if is_book_priced {
+            let print_price = book_print_price(&taker_order, &bids, &asks)?;
+            let recent = clock
+                .unix_timestamp
+                .saturating_sub(market.last_traded_ts)
+                <= 60;
+            (market.last_price, print_price, recent)
+        } else {
+            (market.last_oracle_price, oracle_price, true)
         };
-        event_queue.push(&item)?;
-        request_queue.pop()?;
-        // `last_oracle_price` is intentionally left stale: the market stays
-        // paused for new exposure until a cancel or liquidation re-anchors it.
-        return Ok(());
+
+        if candidate > 0
+            && live
+            && risk::circuit_breaker_tripped(
+                reference,
+                candidate,
+                market.circuit_breaker_bps,
+            )
+        {
+            msg!(
+                "circuit breaker: mark {} vs last {} exceeds {} bps",
+                candidate,
+                reference,
+                market.circuit_breaker_bps
+            );
+
+            // Reject this order, but never wedge the FIFO queue: a failed
+            // instruction would leave the same request at the head forever and
+            // block every cancel behind it. Emit a cancel event instead so the
+            // margin is refunded off the same path as a normal cancel.
+            let rejected_qty = open_orders_account
+                .find_order_by_order_id(taker_order.order_id)
+                .map(|idx| open_orders_account.orders[idx].quantity)
+                .unwrap_or(0);
+            let cancel_event = CancelEventPod::new(
+                taker_order.order_id,
+                pubkey_to_array(taker_order.user),
+                rejected_qty,
+            );
+            let item = EventQueueEntry {
+                raw: cast(cancel_event),
+                timestamp: Clock::get()?.unix_timestamp,
+            };
+            event_queue.push(&item)?;
+            request_queue.pop()?;
+            // The reference is intentionally left stale: the market stays
+            // paused for new exposure until a cancel or liquidation re-anchors
+            // it (or the 60s discovery window expires for book-priced markets).
+            return Ok(());
+        }
     }
 
     match taker_order.request_type {
@@ -295,7 +323,11 @@ pub fn process_request(ctx:Context<ProcessRequest>,pair:String)->Result<()>{
     request_queue.pop()?;
 
     // Funding is priced off the live Pyth mark versus the last traded price.
-    market.last_oracle_price = oracle_price;
+    // Book-priced markets have no oracle observation to record; `last_price`
+    // is advanced by every fill in `process_fill`.
+    if !is_book_priced {
+        market.last_oracle_price = oracle_price;
+    }
 
     // Funding accrual is intentionally disabled in this build. The original
     // premium-based velocity mixed raw price units with a 1e9 scale, so the
@@ -546,4 +578,38 @@ fn handle_cancel_order(
 
 pub fn get_price_from_order_id(order_id:u128)->u64{
     (order_id >> 64 ) as u64
+}
+
+/// Price a book-priced taker would actually print at. Returns 0 when the
+/// order would rest instead of crossing, because a resting quote is not a
+/// price observation and must never trip the breaker.
+fn book_print_price(order: &RequestItem, bids: &[u8], asks: &[u8]) -> Result<u64> {
+    let taker_price = get_price_from_order_id(order.order_id);
+    match order.order_side {
+        ASK => {
+            if Slab::read_header(bids)?.order_count == 0 {
+                return Ok(0);
+            }
+            let (_, best) = Slab::find_max(bids)?;
+            let price = Slab::get_price_from_key(best.key);
+            Ok(if order.order_type == MARKET_ORDER || price >= taker_price {
+                price
+            } else {
+                0
+            })
+        }
+        BID => {
+            if Slab::read_header(asks)?.order_count == 0 {
+                return Ok(0);
+            }
+            let (_, best) = Slab::find_min(asks)?;
+            let price = Slab::get_price_from_key(best.key);
+            Ok(if order.order_type == MARKET_ORDER || price <= taker_price {
+                price
+            } else {
+                0
+            })
+        }
+        _ => Ok(0),
+    }
 }

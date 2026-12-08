@@ -64,10 +64,17 @@ function ListingCard({
             >
               {sandbox ? "pre-market" : "major"}
             </span>
+            {meta.bookPriced && (
+              <span className="rounded bg-[#8f7bff]/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.08em] text-[#b9a8ff]">
+                book
+              </span>
+            )}
           </div>
           <p className="pp-mono mt-1 text-[10px] text-white/30">
-            {meta.address.slice(0, 6)}…{meta.address.slice(-4)} · feed{" "}
-            {meta.feedId.slice(0, 6)}…
+            {meta.address.slice(0, 6)}…{meta.address.slice(-4)} ·{" "}
+            {meta.bookPriced
+              ? "order-book priced"
+              : `feed ${meta.feedId.slice(0, 6)}…`}
           </p>
         </div>
         <div className="text-right">
@@ -226,16 +233,6 @@ export default function MarketStudio() {
     [markets]
   );
 
-  // Default the form to a feed that is not listed yet.
-  useEffect(() => {
-    if (selectedFeed || markets.length === 0) return;
-    const first =
-      FEED_CATALOG.find(
-        (f) => !markets.some((m) => m.pair === `${f.symbol}-PERP`)
-      ) ?? FEED_CATALOG[0];
-    setSelectedFeed(first.id);
-  }, [markets, selectedFeed]);
-
   const pickFeed = (feedId: string) => {
     setSelectedFeed(feedId);
     document
@@ -309,9 +306,9 @@ export default function MarketStudio() {
               <em>Risk bounded by default.</em>
             </h1>
             <p className="pp-lead mt-5 max-w-[34rem]">
-              Anyone can create a market from a Pyth feed: no admin key, no
-              governance queue. Every listing is born inside the Pre-Market
-              Sandbox, with its leverage cap and circuit breaker stored in the
+              Anyone can create a market from a Pyth feed or launch a new token
+              in the book-priced Pre-Market Sandbox. No admin key or governance
+              queue: leverage caps and circuit breakers are stored in the
               market account itself.
             </p>
           </div>
@@ -320,13 +317,14 @@ export default function MarketStudio() {
               listing is one wallet signature
             </div>
             <ul className="mt-3 space-y-2 text-[11.5px] leading-relaxed text-white/45">
-              <li>· pick a verifiable Pyth feed and a pair label</li>
+              <li>· pick a Pyth feed or use a token mint without an oracle</li>
               <li>· set the on-chain leverage cap and circuit breaker</li>
               <li>· your wallet pays rent; queues and books are PDAs</li>
             </ul>
             <p className="mt-3 border-t border-white/[0.06] pt-3 text-[11px] leading-relaxed text-white/35">
-              The new market appears for the cranker and terminal within one
-              block. No admin key, no governance queue, no redeploy.
+              Book-priced markets use their last filled limit order as the
+              mark. The cranker and liquidator discover new listings while
+              running; no admin key, governance queue, or redeploy is needed.
             </p>
           </div>
         </section>

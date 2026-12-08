@@ -38,6 +38,7 @@ export default function LiquidityPanel() {
   const [markets, setMarkets] = useState<MarketMeta[]>([]);
   const [address, setAddress] = useState<string>(initial ?? "");
   const [oracle, setOracle] = useState<number>(0);
+  const [reference, setReference] = useState<string>("1.00");
   const [snap, setSnap] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
@@ -110,6 +111,9 @@ export default function LiquidityPanel() {
   const margin = Number(marginPerLevel) || 0;
   const needed = margin * levels * 2;
   const available = snap?.userAccount?.available ?? 0;
+  // Book-priced listings have no mark until the first cross. The creator sets
+  // the launch price; the ladder is quoted around it.
+  const refPrice = oracle > 0 ? oracle : Number(reference) || 0;
 
   const onFaucet = async () => {
     if (!publicKey) return;
@@ -167,7 +171,7 @@ export default function LiquidityPanel() {
           leverage: Number(leverage) || 1,
           spreadBps: Number(spreadBps) || 25,
           levels,
-          oraclePrice: oracle,
+          oraclePrice: refPrice,
         },
         ref
       );
@@ -308,6 +312,35 @@ export default function LiquidityPanel() {
               </select>
             </div>
 
+            {market?.bookPriced && oracle <= 0 && (
+              <div className="mt-3 rounded-lg border border-[#ffb347]/20 bg-[#ffb347]/[0.04] px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] uppercase tracking-[0.12em] text-[#ffc77a]">
+                    no oracle · launch price
+                  </span>
+                  <span className="text-[10px] text-white/30">
+                    first cross sets the mark
+                  </span>
+                </div>
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="text-[12px] text-white/40">$</span>
+                  <input
+                    value={reference}
+                    onChange={(e) =>
+                      setReference(e.target.value.replace(/[^0-9.]/g, ""))
+                    }
+                    inputMode="decimal"
+                    className={`${inputClass} h-9`}
+                  />
+                </div>
+                <p className="mt-1.5 text-[10.5px] leading-relaxed text-white/35">
+                  Quote both sides around this price. The first order that
+                  crosses becomes the official last trade and every later
+                  trade, margin check and liquidation uses it.
+                </p>
+              </div>
+            )}
+
             <div className="mt-4 grid gap-3 sm:grid-cols-3">
               <label className="block">
                 <div className="mb-1.5 text-[11px] uppercase tracking-[0.08em] text-white/40">
@@ -389,7 +422,9 @@ export default function LiquidityPanel() {
                 <>
                   <button
                     onClick={onQuote}
-                    disabled={busy || !market || needed > available + 1e-6}
+                    disabled={
+                      busy || !market || needed > available + 1e-6 || !(refPrice > 0)
+                    }
                     className="pp-btn h-10 px-5 text-[12px] disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {busy ? "Working…" : `Quote ${levels * 2} orders`}
@@ -431,13 +466,16 @@ export default function LiquidityPanel() {
           <aside className="space-y-3">
             <div className="pp-card p-5">
               <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.12em] text-white/30">
-                <span>{market?.pair ?? "market"}</span>
+                <span>
+                  {market?.pair ?? "market"}
+                  {market?.bookPriced ? " · book" : ""}
+                </span>
                 <span>{cap}x cap</span>
               </div>
               <div className="mt-3 flex items-end justify-between">
                 <div>
                   <div className="text-[9px] uppercase tracking-[0.1em] text-white/30">
-                    oracle mark
+                    {market?.bookPriced ? "last trade" : "oracle mark"}
                   </div>
                   <div className="pp-mono mt-0.5 text-[22px]">
                     {oracle > 0 ? `$${fmtPrice(oracle)}` : "—"}

@@ -18,6 +18,7 @@ export function TradeForm({
   available,
   maintenanceBps,
   initialBps,
+  bookPriced = false,
   disabled,
   busy,
   onTrade,
@@ -29,6 +30,8 @@ export function TradeForm({
   available: number;
   maintenanceBps: number;
   initialBps: number;
+  /** No Pyth feed: the last trade is the mark and only limits are allowed. */
+  bookPriced?: boolean;
   disabled: boolean;
   busy: boolean;
   onTrade: (
@@ -44,15 +47,21 @@ export function TradeForm({
   const cap = Math.max(1, Math.min(10, Math.floor(maxLeverage)));
   const [leverage, setLeverage] = useState(5);
   const [limit, setLimit] = useState("");
+  const [reference, setReference] = useState("1.00");
 
   // A market can lower its on-chain cap under a live session; clamp at render
   // time instead of syncing state in an effect.
   const lev = Math.min(leverage, cap);
 
+  // Book-priced listings have no mark until the first cross. Until then the
+  // trader supplies the launch price; afterwards `oraclePrice` is the last
+  // trade and the program rejects market orders.
+  const mark = oraclePrice > 0 ? oraclePrice : Number(reference) || 0;
+  const effectiveType = bookPriced ? "limit" : type;
   const marginNum = Number(margin) || 0;
   const limitNum = Number(limit) || 0;
-  const entry =
-    type === "limit" && limitNum > 0 ? limitNum : oraclePrice;
+  const effectiveLimit = limitNum > 0 ? limitNum : mark;
+  const entry = effectiveType === "limit" ? effectiveLimit : mark;
   const notional = marginNum * lev;
   const size = entry > 0 ? notional / entry : 0;
   const minMargin = (notional * initialBps) / 10_000;
@@ -72,12 +81,13 @@ export function TradeForm({
     !disabled &&
     marginNum > 0 &&
     size > 0 &&
+    mark > 0 &&
     marginNum >= minMargin &&
     marginNum <= available + 1e-9 &&
-    (type === "market" || limitNum > 0);
+    (effectiveType === "market" || effectiveLimit > 0);
 
   const pumpLimit = (bps: number) => {
-    const base = oraclePrice;
+    const base = mark;
     if (!base) return;
     setLimit((base * (1 + bps / 10_000)).toFixed(2));
   };
@@ -107,31 +117,61 @@ export function TradeForm({
         </button>
       </div>
 
+      {bookPriced && (
+        <div className="rounded-xl border border-[#ffb347]/20 bg-[#ffb347]/[0.04] px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-[0.1em]">
+            <span className="text-[#ffc77a]">book-priced · limit only</span>
+            <span className="text-white/30">
+              {oraclePrice > 0 ? "last trade is the mark" : "no trade yet"}
+            </span>
+          </div>
+          {oraclePrice <= 0 && (
+            <div className="mt-2 flex items-center gap-2">
+              <span className="text-[11px] text-white/35">launch $</span>
+              <input
+                value={reference}
+                onChange={(e) =>
+                  setReference(e.target.value.replace(/[^0-9.]/g, ""))
+                }
+                inputMode="decimal"
+                className="pp-mono h-9 w-full rounded-lg border border-white/[0.09] bg-black/35 px-2.5 text-[13px] outline-none focus:border-[#22f26c]/40"
+              />
+            </div>
+          )}
+          <p className="mt-1.5 text-[10.5px] leading-relaxed text-white/35">
+            No oracle: the creator seeds both sides. Your limit either rests or
+            crosses the book; the first cross becomes the official mark for
+            margin, PnL and liquidations.
+          </p>
+        </div>
+      )}
+
       <div className="flex items-center gap-1 text-[11px]">
-        {(["market", "limit"] as const).map((t) => (
-          <button
-            key={t}
-            onClick={() => {
-              setType(t);
-              if (t === "limit" && !limit && oraclePrice > 0) {
-                setLimit(oraclePrice.toFixed(2));
-              }
-            }}
-            className={`rounded-md px-2 py-1 capitalize transition-colors ${
-              type === t
-                ? "bg-white/[0.07] text-white/85"
-                : "text-white/35 hover:text-white/60"
-            }`}
-          >
-            {t}
-          </button>
-        ))}
+        {!bookPriced &&
+          (["market", "limit"] as const).map((t) => (
+            <button
+              key={t}
+              onClick={() => {
+                setType(t);
+                if (t === "limit" && !limit && mark > 0) {
+                  setLimit(mark.toFixed(2));
+                }
+              }}
+              className={`rounded-md px-2 py-1 capitalize transition-colors ${
+                type === t
+                  ? "bg-white/[0.07] text-white/85"
+                  : "text-white/35 hover:text-white/60"
+              }`}
+            >
+              {t}
+            </button>
+          ))}
         <span className="ml-auto text-[10px] text-white/25">
-          {type === "market" ? "crosses the book now" : "rests in the slab"}
+          {effectiveType === "market" ? "crosses the book now" : "rests in the slab"}
         </span>
       </div>
 
-      {type === "limit" && (
+      {effectiveType === "limit" && (
         <div>
           <div className="mb-1.5 flex items-center justify-between text-[11px] text-white/40">
             <span>Limit price</span>
@@ -159,7 +199,7 @@ export function TradeForm({
               onChange={(e) => setLimit(e.target.value.replace(/[^0-9.]/g, ""))}
               inputMode="decimal"
               className="pp-mono h-10 w-full bg-transparent text-[15px] outline-none placeholder:text-white/20"
-              placeholder={oraclePrice ? fmt(oraclePrice, px(oraclePrice)) : "0.00"}
+              placeholder={mark ? fmt(mark, px(mark)) : "0.00"}
             />
             <span className="text-[10px] text-white/30">USDC</span>
           </div>
@@ -230,7 +270,7 @@ export function TradeForm({
 
       <dl className="space-y-2 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 text-[11.5px]">
         <Row
-          label={type === "limit" ? "Limit price" : "Entry (Pyth mark)"}
+          label={effectiveType === "limit" ? "Limit price" : "Entry (mark)"}
           value={`$${fmt(entry, px(entry))}`}
         />
         <Row
@@ -269,7 +309,7 @@ export function TradeForm({
             side,
             marginNum,
             lev,
-            type === "limit" ? limitNum : undefined
+            effectiveType === "limit" ? effectiveLimit : undefined
           )
         }
         className={`h-12 rounded-xl text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
@@ -283,7 +323,7 @@ export function TradeForm({
           : disabled
           ? "Connect wallet to trade"
           : `${side === "long" ? "Long" : "Short"} ${pair} ${
-              type === "limit" ? "· limit" : ""
+              effectiveType === "limit" ? "· limit" : ""
             }`}
       </button>
     </div>

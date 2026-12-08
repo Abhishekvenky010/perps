@@ -102,11 +102,20 @@ pub fn liquidate_position(ctx: Context<LiquidatePosition>) -> Result<()> {
         ErrorCode::InvalidOwner
     );
 
-    let mark = oracle::read_price(
-        &ctx.accounts.price_update.to_account_info(),
-        market.oracle_price_feed.to_bytes(),
-    )?;
-    market.last_oracle_price = mark;
+    let is_book_priced = market.oracle_price_feed == Pubkey::default();
+    let mark = if is_book_priced {
+        // No external oracle: the last traded price is the mark. A position
+        // cannot exist without a fill, so this is always set.
+        require!(market.last_price > 0, ErrorCode::InvalidPrice);
+        market.last_price
+    } else {
+        let mark = oracle::read_price(
+            &ctx.accounts.price_update.to_account_info(),
+            market.oracle_price_feed.to_bytes(),
+        )?;
+        market.last_oracle_price = mark;
+        mark
+    };
 
     let notional = risk::notional(position.quantity, mark)?;
     let pnl = risk::unrealized_pnl(position.quantity, position.avg_entry_price, mark)?;

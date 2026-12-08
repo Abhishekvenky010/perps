@@ -5,9 +5,10 @@ oracle pricing, isolated margin and a permissionless crank.**
 
 Built for the *Perps and Prediction Markets* hackathon.
 
-- **Live program (devnet):** [`9ANPbgLTux8LZrwMSVgxiXMc4wvWH5mmzHdbdxR7E6ik`](https://explorer.solana.com/address/9ANPbgLTux8LZrwMSVgxiXMc4wvWH5mmzHdbdxR7E6ik?cluster=devnet)
-- **Markets:** `SOL-PERP` (10x) and `PYTH-PERP` (2x Pre-Market Sandbox),
-  both priced by Pyth push feeds
+- **Live program (devnet):** [`9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T`](https://explorer.solana.com/address/9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T?cluster=devnet)
+- **Markets:** `SOL-PERP` (10x, Pyth-priced) and `APP-PERP` (2x Pre-Market
+  Sandbox, priced by its own order book — a token created in Token Studio with
+  no Pyth feed)
 - **Frontend:** a marketing page that reads live chain state, a trading terminal
   with a Pyth chart, on-chain order-book ladder, market/limit orders, cancel,
   fill tape, positions, collateral management and a devnet faucet, plus a
@@ -90,8 +91,8 @@ prices anywhere in the stack.
 - Isolated margin: each position's risk is capped at its posted collateral.
 - **Per-market leverage caps** are stored in the `Market` account
   (`max_leverage_bps`) and enforced inside `place_perp_order`. SOL-PERP allows
-  10x; the PYTH-PERP sandbox allows 2x. The terminal reads the same field and
-  caps its leverage slider.
+  10x; order-book priced sandbox markets are forced to at most 2x at listing.
+  The terminal reads the same field and caps its leverage slider.
 - **Circuit breaker** (`circuit_breaker_bps`): if the next Pyth mark moves more
   than 10% from the last accepted mark, `process_request` rejects new OPEN
   exposure. Cancels and liquidations still execute, which is how a paused market
@@ -101,7 +102,9 @@ prices anywhere in the stack.
 - Liquidation is permissionless: `keeper/liquidator.ts` discovers every market,
   marks positions and calls `liquidate_position`; the caller receives 50% of the
   0.5% notional fee, the rest goes to the insurance fund.
-- Positions are marked at the live Pyth price for entry, liquidation and close.
+- Positions are marked at the live Pyth price for entry, liquidation and close
+  on oracle markets. On book-priced markets (zero feed) the mark is the last
+  traded price for entry, liquidation and close.
 - Funding accrual is intentionally disabled in this build (the hook is in
   `process_request.rs`; see *Scope* below).
 
@@ -113,12 +116,46 @@ program ships a bounded-risk mode instead of an AMM:
 | Guard | Where it lives | Effect |
 | --- | --- | --- |
 | `max_leverage_bps` | `Market` account, checked in `place_perp_order` | caps notional / margin (20 000 = 2x) |
-| `circuit_breaker_bps` | `Market` account, checked in `process_request` | rejects new exposure on a >10% single-step move |
+| `circuit_breaker_bps` | `Market` account, checked in `process_request` | rejects new exposure on a >band single-step move (10% majors, ≤20% book-priced) / print |
 | isolated collateral | `UserPosition.collateral` | losses cannot cross markets |
 | insurance fund | shared vault | absorbs bad debt after liquidation |
 
 `scripts/launch-market.ts` lists a new market from any Pyth feed with no admin
 key, defaulting to the sandbox profile (2x cap, 10% breaker).
+
+### Order-book priced markets (tokens with no Pyth feed)
+
+A token created in Token Studio usually has no Pyth feed, so it cannot be
+oracle-priced. Listing it with a **zero feed id** puts it in order-book mode —
+the program forces it into the sandbox profile on-chain (`max_leverage_bps`
+≤ 20 000 and a circuit breaker of 1–2 000 bps, enforced in
+`initialize_market`), rejects market orders, and uses the last traded price
+as the mark:
+
+> "The price is maintained by the traders themselves. Our order book requires
+> the token creator to place initial limit orders. For example, a creator
+> might place a Sell order at $1.10 and a Buy order at $0.90. The moment a
+> trader crosses that spread, a trade happens, and that becomes the official
+> price. The permissionless cranker matches it on-chain, and the liquidator
+> bot uses that last traded price to keep the protocol safe. We don't need an
+> AMM because we have something better: actual supply and demand."
+
+For these markets we cap leverage at 2x and add a circuit breaker: if a print
+would move the price more than 20% from the last trade within one minute, new
+exposure is rejected (the order is auto-cancelled and its margin refunded;
+cancels and liquidations still execute). This lets the creator provide
+liquidity safely without risking the whole protocol. All of this is the
+program's own logic — `process_request` stamps `market.last_price` on every
+fill, `liquidate_position`/`close_position` settle book-priced markets at
+that price, and the price-update account is ignored in this mode.
+
+Verified end-to-end on devnet (via Helius RPC) by
+`scripts/verify-book-market.ts`: a fresh app-style mint
+(`6NJK4EzCvuJBVJSLxQHaXpi4uhfMa3HGkU6Cn73MUpUw`) was listed zero-feed as
+`APP-PERP`, quoted 0.90 bid / 1.10 ask, the first cross printed $1.10 and set
+the mark, a +36% print at $1.50 was breaker-rejected, the mark was walked to
+$0.57 with real fills, and the long was liquidated at the $0.57 last trade
+(keeper bounty and insurance share paid, no oracle read).
 
 ### Listing a mint created in the Token Studio
 
@@ -127,17 +164,27 @@ CLI equivalent is below; `/create` does not persist the mint keypair, so pass
 the **public key**:
 
 ```bash
+# Pyth-priced (needs a real feed for the asset; the id is verified on-chain):
 PAIR=MYCOIN-PERP \
 BASE_MINT=<mint from /create> \
 FEED_ID=<Pyth feed id for that asset> \
 MAX_LEV_BPS=20000 BREAKER_BPS=1000 \
 npx tsx scripts/launch-market.ts
+
+# Order-book priced (no feed exists — the creator seeds both sides):
+PAIR=MYCOIN-PERP BOOK_PRICED=1 \
+BASE_MINT=<mint from /create> \
+MAX_LEV_BPS=20000 BREAKER_BPS=2000 \
+npx tsx scripts/launch-market.ts
 ```
 
 The mint is only the market's identity; perps are cash-settled in USDC and need
-no base-token supply or keypair. The hard requirement is the feed: the program
-checks the posted Pyth price's feed id against `Market.oracle_price_feed`, so an
-asset without a Pyth feed (most fresh memecoins) cannot be listed honestly.
+no base-token supply or keypair. For a Pyth-priced market the program checks
+the posted price's feed id against `Market.oracle_price_feed`. A fresh token
+with no feed is listed **order-book priced** instead (zero feed id, 2x cap and
+breaker forced on-chain); its price is discovered from filled limit orders and
+liquidations settle at the last traded price. See
+`scripts/verify-book-market.ts`.
 
 ### Providing liquidity
 
@@ -174,22 +221,21 @@ Keep `keeper/cranker.ts` running so queued maker orders are matched and filled.
 
 | Account | Address |
 | --- | --- |
-| Program | `9ANPbgLTux8LZrwMSVgxiXMc4wvWH5mmzHdbdxR7E6ik` |
-| Global config | `HrUqZXkMLNpzUjv5Pghsx3bHaSnaVKJST9vvaegGMN3P` |
-| Shared vault | `B9RXZqPrjh6mo29kVjQospxUBotr1SJoJ6qQ9oMWmGMf` |
-| Insurance fund | `2gvXsisX4fRfMMHr6t5bWN2t4Q1NXx7hE9KhLYrosM14` |
+| Program | `9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T` |
+| Global config | `9sGQTTdibMs5mN1baR67abTxi3hQBehzp1AQ4g2u7Dpn` |
+| Shared vault | `9ungAdg7EeKNqsUSjV7pjN63xkkhmH6EkUV5KYGCwFTD` |
+| Insurance fund | `92Lourwbb3AqsT2JYahdU57QYDVKZky8kQTfVaayWANq` |
 | Quote mint (USDC, 6 dp) | `DT6we1vGczpzKVeogJqn9aPQydgLmxnAeCRiB2a73cMu` |
 | SOL base mint (6 dp) | `9VKhVT9gLwbivmnmvjX4qyEon3DX7bvQuonqHfBFCnH9` |
-| SOL-PERP market | `Egyu4Pu5UmyBmAgusqekgEXkUoWfuy5acQw2ji7Pm43D` |
-| SOL-PERP request queue | `5tAiEwqnFXRVyCsD7Z5Q2yikn8uc1Kar2nZuozek7F6q` |
-| SOL-PERP event queue | `9gXLErgk71U56tcC6E44K4T1AJvMPkMMgwFXZSBxpudW` |
-| SOL-PERP bids / asks | `6a1ioaWcRbTecPgwFRGGkEt3dCC6vQbqFoPXTER5uRbG` / `Ayv7VQ3vztN34fjL16Dh4vMY6ra3MHd2fjwneAk78LVD` |
+| SOL-PERP market | `6zhStXcYkmSt3mxQPaahNvCNwtLrHtRdeqVMBWguUEmN` |
+| SOL-PERP request queue | `8HmYHw8hTxNdf5HxsziBEk4QiZNT5uZxBkNDoMYW6juV` |
+| SOL-PERP event queue | `6zEXB6RukbWhDHHRqowPjPXJkPo38JzXLasCWAV7mK6c` |
+| SOL-PERP bids / asks | `EFgsbHMJUHqUwqjUJBfJut25SycW43aXLUwKC6Ka8Kvq` / `Mr9C82HRBFES7YeKu3G5uoVeGtzN1cq5ksYerDtTQaA` |
 | Pyth SOL/USD push feed | `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` |
-| PYTH base mint (6 dp) | `J6NrCx1bH8ZjBVbzXvMwthhfhaPSeXXQyEggpSCFA2Lx` |
-| PYTH-PERP market (2x) | `65hme8TUZG78MajCQF9WxFc9h6mh7pbqFqH93emJP6kU` |
-| PYTH-PERP request / event queue | `23hFDkrRCKszZDc8Mst8BZJDequqHBn2HsHMhUCdZ98C` / `58ukAzKjvX8Vg8hX9sUrYCQf9k9PjgXxPwrWjVmYRzcQ` |
-| PYTH-PERP bids / asks | `Mr9odXS3zbuDrJAP9RBrkGw6H6zPrgQJhLT9NuVSxZk` / `EjZnCiNFoA1myGyqc5YkeN1rzaPbaRJYHcKgkCLNK7e2` |
-| Pyth PYTH/USD push feed | `8vjchtMuJNY4oFQdTi8yCe6mhCaNBFaUbktT482TpLPS` |
+| APP base mint (created in Token Studio style, 6 dp) | `6NJK4EzCvuJBVJSLxQHaXpi4uhfMa3HGkU6Cn73MUpUw` |
+| APP-PERP market (2x, order-book priced, zero feed) | `7o4Qw9aVWptCFsFNrN2AXVHK9osGLAS3tL13E8mURHMM` |
+| APP-PERP request / event queue | `DazZrhAYN4J7ajCkQYD2MRQ3NoVy8g3DbsLWxEmLqFjp` / `DQvNtYQACikwvs5qjw7HpxRkD96pQCSm98EyB5bjN5vc` |
+| APP-PERP bids / asks | `5kxY14jCXG4WEHTdaP5JBcJMTJLSoBdh9quKJMWHvhSD` / `4mFoAPg3xPs8pUW6PDtFHU4RQk3p3BAATZrzp5skcLKe` |
 
 `app/prime-frontend/lib/devnet.json` is the single source of truth used by the
 UI, bots and scripts.
@@ -228,7 +274,9 @@ keeper/pyth-keeper.ts       Hermes → Pyth push-oracle PDA (one feed per proces
 keeper/cranker.ts           discovers all markets; requests + fill events
 keeper/market-maker.ts      multi-level demo liquidity around the Pyth mark
 keeper/liquidator.ts        discovers all markets; permissionless liquidations
-scripts/launch-market.ts    permissionless listing (sandbox defaults)
+scripts/launch-market.ts    permissionless listing (Pyth or BOOK_PRICED=1)
+scripts/verify-book-market.ts zero-feed lifecycle proof: seed/cross/breaker/liquidate
+scripts/fund-seed.ts        deposit demo collateral for seed wallets
 scripts/seed-market.ts      two-sided book + taker fill for a market
 scripts/migrate-safety.ts   post-upgrade market migration + address book
 scripts/devnet-setup.ts     create market, write devnet.json
@@ -255,7 +303,9 @@ cp .env.example .env        # add PYTH_API_KEY, choose RPC_URL
 ```
 
 The frontend defaults to the public devnet RPC. Point `NEXT_PUBLIC_RPC_URL`
-at a dedicated endpoint (Helius/QuickNode) for smoother polling:
+at a dedicated endpoint (the `.env` used by the bots is Helius devnet;
+`scripts/devnet-demo.sh` mirrors `RPC_URL` into `NEXT_PUBLIC_RPC_URL` for the
+frontend) for smoother polling:
 
 ```bash
 # app/prime-frontend/.env.local
@@ -302,7 +352,8 @@ Open `http://localhost:3000/markets`, connect a wallet and use **List a
 market**:
 
 1. Pick a Pyth feed (the catalog is limited to feeds this deployment can
-   verify) and a pair label.
+   verify) and a pair label — or switch to **Order book · new token** for a
+   mint with no feed (zero feed id, 2x cap forced on-chain).
 2. Choose the base mint: a fresh 6-decimal synthetic mint, or paste a mint made
    in `/create`.
 3. Set the leverage cap (2x/5x/10x) and the circuit-breaker band.
@@ -310,8 +361,10 @@ market**:
    the form then calls `/api/price` to post the first Pyth update.
 
 The market appears in the Studio, terminal and maker desk within one block.
-A fresh token with no Pyth feed cannot be listed honestly — the program checks
-the feed id on every posted price.
+For a fresh token with no Pyth feed, choose **Order book · new token** in the
+listing form instead of a Pyth feed: the program stores a zero feed id, forces
+the 2x cap and an always-on breaker, and afterwards the maker desk seeds the
+first two-sided quote around your launch price.
 
 ### 4. Quote liquidity from the UI
 
@@ -338,7 +391,8 @@ Open `http://localhost:3000/app`.
    order appears under *Open orders* and can be cancelled).
 6. Submit. The cranker fills marketable orders in a few seconds; the position,
    entry, PnL and liquidation price update in the terminal.
-7. **Close position at market** settles at the live Pyth price.
+7. **Close position at market** settles at the live Pyth price (oracle
+   markets) or the last traded price (book-priced markets, limit orders only).
 
 ### 6. Prove the pipeline from the CLI
 
@@ -386,8 +440,8 @@ node scripts/prune-idl.mjs
 cp target/idl/perp_prime.json app/prime-frontend/lib/perp_idl.json
 
 solana program deploy target/deploy/perp_prime.so \
-  --program-id target/deploy/perp_prime-keypair.json \
-  --url https://api.devnet.solana.com
+  --program-id keys/perp-prime-v2-keypair.json \
+  --url "$RPC_URL"   # e.g. your Helius devnet endpoint from .env
 ```
 
 First-time setup on a fresh cluster/program:
@@ -407,11 +461,14 @@ production exchange.
 - **Funding is stubbed.** The original premium-based accrual mixed price units
   with the 1e9 scale, so it is disabled rather than left in a state that could
   corrupt collateral. The hook is isolated in `process_request.rs`.
-- **Two markets** (SOL-PERP at 10x, PYTH-PERP at 2x) share one quote vault.
-  The program keys markets by base/quote mint, so more Pyth feeds can be listed
-  permissionlessly with `scripts/launch-market.ts`.
-- **No AMM.** Long-tail listings use the order-book sandbox (leverage cap +
-  circuit breaker); an AMM is roadmap, not shipped.
+- **Live markets** (SOL-PERP at 10x Pyth-priced, APP-PERP at 2x order-book
+  priced) share one quote vault. The program keys markets by base/quote mint,
+  so more markets can be listed permissionlessly with
+  `scripts/launch-market.ts` — Pyth-priced from a feed id, or order-book
+  priced (`BOOK_PRICED=1`) for tokens with no feed.
+- **No AMM.** Long-tail listings use the order-book sandbox (creator-seeded
+  two-sided quotes, 2x cap, ≤20%/minute breaker, last-trade marks); an AMM is
+  roadmap, not shipped.
 - **Trading fees are 0.** Liquidation fees are charged and split with the
   keeper/insurance fund.
 - **Demo market maker** is the only liquidity source. It is a normal user of the
@@ -437,5 +494,8 @@ production exchange.
 - [x] Program unit tests (`cargo test --lib`) cover notional, PnL, liquidation
       and the circuit-breaker deviation math
 - [x] Sandbox leverage cap enforced on-chain and mirrored by the UI slider
+- [x] Order-book priced (zero-feed) market lifecycle on devnet via Helius:
+      list app mint -> seed 0.90/1.10 -> first cross sets mark -> 20% breaker
+      rejects +36% print -> liquidate at last trade (`scripts/verify-book-market.ts`)
 - [x] Permissionless listing (`launch-market.ts`) creates a live PYTH-PERP market
 - [x] CI workflow runs the frontend build and program tests

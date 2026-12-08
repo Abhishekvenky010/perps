@@ -10,6 +10,8 @@
  * Env:
  *   PAIR          market label (default PYTH-PERP)
  *   FEED_ID       Pyth feed id (default PYTH/USD)
+ *   BOOK_PRICED=1 list with no oracle (zero feed): the order book is the mark,
+ *                 capped at 2x with a 1-20% breaker enforced on-chain
  *   BASE_KEY      keypair file for the synthetic base mint
  *   BASE_MINT     existing base mint pubkey (e.g. one made in /create);
  *                 takes precedence over BASE_KEY and does not need a keypair
@@ -35,7 +37,19 @@ const PYTH_USD_FEED_ID =
   "0bbf28e9a841a1cc788f6a361b17ca072d0ea3098a1e5df1c3922d06719579ff";
 
 const PAIR = process.env.PAIR ?? "PYTH-PERP";
-const FEED_ID = process.env.FEED_ID ?? PYTH_USD_FEED_ID;
+const BOOK_PRICED = process.env.BOOK_PRICED === "1";
+const FEED_ID = BOOK_PRICED
+  ? "0".repeat(64)
+  : (process.env.FEED_ID ?? PYTH_USD_FEED_ID);
+if (BOOK_PRICED) {
+  if (BigInt(process.env.MAX_LEV_BPS ?? "20000") > 20_000n) {
+    throw new Error("book-priced markets are capped at 2x (MAX_LEV_BPS<=20000)");
+  }
+  const breaker = BigInt(process.env.BREAKER_BPS ?? "1000");
+  if (breaker <= 0n || breaker > 2_000n) {
+    throw new Error("book-priced breaker must be 1-2000 bps");
+  }
+}
 const INITIAL_BPS = BigInt(process.env.INITIAL_BPS ?? "5000");
 const MAINT_BPS = BigInt(process.env.MAINT_BPS ?? "500");
 const MAX_LEV_BPS = BigInt(process.env.MAX_LEV_BPS ?? "20000");
@@ -66,6 +80,7 @@ async function main() {
   const ctx = {
     pair: PAIR,
     feedId: FEED_ID,
+    bookPriced: BOOK_PRICED,
     baseMint: baseMint.toBase58(),
     quoteMint: quoteMint.toBase58(),
     market: market.toBase58(),

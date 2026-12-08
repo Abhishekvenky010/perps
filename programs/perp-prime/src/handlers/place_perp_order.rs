@@ -112,10 +112,32 @@ pub fn place_perp_order(
         OrderSide::ASK => require!(position == OrderPosition::SHORT, ErrorCode::InvalidOrderSide),
     }
 
-    let mark = oracle::read_price(
-        &ctx.accounts.price_update.to_account_info(),
-        ctx.accounts.market.oracle_price_feed.to_bytes(),
-    )?;
+    let is_book_priced = ctx.accounts.market.oracle_price_feed == Pubkey::default();
+
+    // Validate the limit before it can be used as the fallback reference.
+    if matches!(order_type, OrderType::LimitOrder) {
+        require!(limit_price > 0, ErrorCode::InvalidPrice);
+    }
+    require!(
+        !(is_book_priced && matches!(order_type, OrderType::MarketOrder)),
+        ErrorCode::OracleRequired
+    );
+
+    let mark = if is_book_priced {
+        // No external oracle: the last trade is the mark. Before the first
+        // trade the creator's own limit is the only reference, so margin is
+        // sized against it.
+        if ctx.accounts.market.last_price > 0 {
+            ctx.accounts.market.last_price
+        } else {
+            limit_price
+        }
+    } else {
+        oracle::read_price(
+            &ctx.accounts.price_update.to_account_info(),
+            ctx.accounts.market.oracle_price_feed.to_bytes(),
+        )?
+    };
 
     let user_account = &mut ctx.accounts.user_account;
     let market = &mut ctx.accounts.market;
@@ -124,21 +146,22 @@ pub fn place_perp_order(
     // Limit orders conventionally improve on the mark; guard against obviously
     // bogus prices that could otherwise be used to open with no margin.
     let book_price = match order_type {
-        OrderType::LimitOrder => {
-            require!(limit_price > 0, ErrorCode::InvalidPrice);
-            limit_price
-        }
+        OrderType::LimitOrder => limit_price,
         OrderType::MarketOrder => mark,
     };
 
     // Pre-market sandbox: one oracle step may not move further than the
     // configured band. This pauses *new exposure* without touching the book;
-    // cancels and liquidations stay executable.
-    if risk::circuit_breaker_tripped(
-        market.last_oracle_price,
-        mark,
-        market.circuit_breaker_bps,
-    ) {
+    // cancels and liquidations stay executable. Book-priced markets are
+    // checked against the actual print in `process_request`, where the maker
+    // price (the trade price) is known.
+    if !is_book_priced
+        && risk::circuit_breaker_tripped(
+            market.last_oracle_price,
+            mark,
+            market.circuit_breaker_bps,
+        )
+    {
         msg!(
             "circuit breaker: mark {} vs last {} exceeds {} bps",
             mark,
@@ -148,7 +171,9 @@ pub fn place_perp_order(
         return Err(error!(ErrorCode::CircuitBreakerTripped));
     }
 
-    market.last_oracle_price = mark;
+    if !is_book_priced {
+        market.last_oracle_price = mark;
+    }
 
     // Initial-margin check: notional * initial_margin_rate (bps).
     let notional = risk::notional(quantity as i64, book_price)?;

@@ -34,6 +34,7 @@ export default function ListMarketForm({
     useWallet();
 
   const [feedId, setFeedId] = useState(selectedFeed ?? "");
+  const [bookPriced, setBookPriced] = useState(false);
   const [pair, setPair] = useState("SOL-PERP");
   const [useExistingMint, setUseExistingMint] = useState(false);
   const [baseMint, setBaseMint] = useState("");
@@ -50,6 +51,23 @@ export default function ListMarketForm({
     existing: boolean;
     createdMint: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const mint = params.get("mint");
+    if (mint) {
+      const requestedPair = params.get("pair")?.toUpperCase() ?? "";
+      setBookPriced(true);
+      setMaxLeverage(2);
+      setUseExistingMint(true);
+      setBaseMint(mint.trim());
+      setPair(
+        /^[A-Z0-9][A-Z0-9-]{1,15}$/.test(requestedPair)
+          ? requestedPair
+          : "TOKEN-PERP"
+      );
+    }
+  }, []);
 
   useEffect(() => {
     if (selectedFeed) {
@@ -69,13 +87,27 @@ export default function ListMarketForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedFeed, listedPairs]);
 
-  const alreadyListed = listedPairs.has(pair.toUpperCase());
-
   const pickFeed = (id: string) => {
+    setBookPriced(false);
     setFeedId(id);
     onSelectFeed?.(id);
     const next = FEED_CATALOG.find((f) => f.id === id);
     if (next) setPair(`${next.symbol}-PERP`);
+  };
+
+  const pickPriceSource = (book: boolean) => {
+    setBookPriced(book);
+    if (book) {
+      setMaxLeverage(2);
+      setFeedId("0".repeat(64));
+      setUseExistingMint(true);
+    } else {
+      const first =
+        FEED_CATALOG.find((f) => !listedPairs.has(`${f.symbol}-PERP`)) ??
+        FEED_CATALOG[0];
+      setFeedId(first.id);
+      setPair(`${first.symbol}-PERP`);
+    }
   };
 
   const missingMint = useExistingMint && !baseMint.trim();
@@ -94,7 +126,8 @@ export default function ListMarketForm({
         { publicKey, signTransaction, signAllTransactions },
         {
           pair,
-          feedId,
+          feedId: bookPriced ? "" : feedId,
+          bookPriced,
           baseMint: useExistingMint ? baseMint : undefined,
           maxLeverage,
           breakerBps,
@@ -105,24 +138,30 @@ export default function ListMarketForm({
       onListed?.();
 
       if (!out.existing) {
-        setPriceNote("Requesting the first Pyth price…");
-        try {
-          const res = await fetch("/api/price", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ feedId }),
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data?.error ?? "price post failed");
+        if (bookPriced) {
           setPriceNote(
-            `Pyth price posted${data.price ? ` · $${data.price}` : ""}`
+            "No oracle: seed the first price from the maker desk."
           );
-        } catch (e: any) {
-          setPriceNote(
-            `Market live. Price not posted: ${
-              e?.message ?? "run the Pyth keeper"
-            }`
-          );
+        } else {
+          setPriceNote("Requesting the first Pyth price…");
+          try {
+            const res = await fetch("/api/price", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ feedId }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data?.error ?? "price post failed");
+            setPriceNote(
+              `Pyth price posted${data.price ? ` · $${data.price}` : ""}`
+            );
+          } catch (e: any) {
+            setPriceNote(
+              `Market live. Price not posted: ${
+                e?.message ?? "run the Pyth keeper"
+              }`
+            );
+          }
         }
       }
     } catch (e: any) {
@@ -142,7 +181,6 @@ export default function ListMarketForm({
     connected &&
     !!publicKey &&
     !busy &&
-    !alreadyListed &&
     !missingMint &&
     pair.length >= 2;
 
@@ -162,28 +200,67 @@ export default function ListMarketForm({
         </span>
       </div>
 
+      <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-white/[0.04] p-1">
+        <button
+          type="button"
+          onClick={() => pickPriceSource(false)}
+          className={`rounded-lg py-2.5 text-[12px] font-semibold transition ${
+            !bookPriced
+              ? "bg-[#22f26c]/15 text-[#5ef2a2] ring-1 ring-[#22f26c]/35"
+              : "text-white/40 hover:text-white/70"
+          }`}
+        >
+          Pyth oracle
+        </button>
+        <button
+          type="button"
+          onClick={() => pickPriceSource(true)}
+          className={`rounded-lg py-2.5 text-[12px] font-semibold transition ${
+            bookPriced
+              ? "bg-[#ffb347]/15 text-[#ffc77a] ring-1 ring-[#ffb347]/35"
+              : "text-white/40 hover:text-white/70"
+          }`}
+        >
+          Order book · new token
+        </button>
+      </div>
+
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <label className="block">
-          <div className="mb-1.5 flex items-baseline justify-between">
-            <span className="text-[11px] uppercase tracking-[0.08em] text-white/40">
-              Pyth feed
-            </span>
-            <span className="text-[10px] text-white/25">
-              verifiable oracle
-            </span>
+        {bookPriced ? (
+          <div className="rounded-lg border border-[#ffb347]/20 bg-[#ffb347]/[0.05] px-3 py-2.5 sm:col-span-2">
+            <div className="text-[10px] uppercase tracking-[0.12em] text-[#ffc77a]">
+              no oracle · sandbox priced
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-white/45">
+              The creator seeds both sides in the maker desk. The first cross
+              sets the official mark; every later trade updates it. The
+              program forces 2x leverage, keeps the breaker on, and rejects
+              market orders — only limit orders can move this book.
+            </p>
           </div>
-          <select
-            value={feedId}
-            onChange={(e) => pickFeed(e.target.value)}
-            className={inputClass}
-          >
-            {FEED_CATALOG.map((f) => (
-              <option key={f.id} value={f.id} className="bg-[#0b0d0c]">
-                {f.symbol} · {f.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        ) : (
+          <label className="block">
+            <div className="mb-1.5 flex items-baseline justify-between">
+              <span className="text-[11px] uppercase tracking-[0.08em] text-white/40">
+                Pyth feed
+              </span>
+              <span className="text-[10px] text-white/25">
+                verifiable oracle
+              </span>
+            </div>
+            <select
+              value={feedId}
+              onChange={(e) => pickFeed(e.target.value)}
+              className={inputClass}
+            >
+              {FEED_CATALOG.map((f) => (
+                <option key={f.id} value={f.id} className="bg-[#0b0d0c]">
+                  {f.symbol} · {f.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <label className="block">
           <div className="mb-1.5 flex items-baseline justify-between">
@@ -247,7 +324,8 @@ export default function ListMarketForm({
                 key={cap}
                 type="button"
                 onClick={() => setMaxLeverage(cap)}
-                className={`h-10 flex-1 rounded-lg border text-[12px] font-semibold transition-colors ${
+                disabled={bookPriced && cap !== 2}
+                className={`h-10 flex-1 rounded-lg border text-[12px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-25 ${
                   maxLeverage === cap
                     ? "border-[#22f26c]/50 bg-[#22f26c]/10 text-[#9ef5be]"
                     : "border-white/[0.08] text-white/45 hover:text-white"
@@ -283,23 +361,30 @@ export default function ListMarketForm({
       </div>
 
       <p className="mt-3 rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-[10.5px] leading-relaxed text-white/35">
-        The program rejects any open above{" "}
-        <span className="pp-mono text-white/55">{maxLeverage * 10_000} bps</span>{" "}
-        and pauses new exposure on a single-step oracle move over{" "}
-        <span className="pp-mono text-white/55">{breakerBps} bps</span>. The feed
-        id is checked against every posted price, so a mint without a Pyth feed
-        cannot be listed honestly.
+        {bookPriced ? (
+          <>
+            No oracle is stored. The program forces the cap to{" "}
+            <span className="pp-mono text-white/55">2x</span> and pauses new
+            exposure when a single print would move more than{" "}
+            <span className="pp-mono text-white/55">{breakerBps} bps</span>{" "}
+            from the last trade within a minute. Liquidations use that last
+            traded price, so the creator must quote both sides first.
+          </>
+        ) : (
+          <>
+            The program rejects any open above{" "}
+            <span className="pp-mono text-white/55">{maxLeverage * 10_000} bps</span>{" "}
+            and pauses new exposure on a single-step oracle move over{" "}
+            <span className="pp-mono text-white/55">{breakerBps} bps</span>. The
+            feed id is checked against every posted price, so a mint without a
+            Pyth feed cannot be listed honestly.
+          </>
+        )}
       </p>
 
       {missingMint && (
         <p className="mt-3 rounded-lg border border-[#ffb347]/20 bg-[#ffb347]/5 px-3 py-2 text-[11px] text-[#ffc77a]">
           Paste the mint address you want to use as the market base.
-        </p>
-      )}
-      {alreadyListed && (
-        <p className="mt-3 rounded-lg border border-[#ffb347]/20 bg-[#ffb347]/5 px-3 py-2 text-[11px] text-[#ffc77a]">
-          A {pair} market already exists. Pick another label or use the existing
-          listing.
         </p>
       )}
       {error && (

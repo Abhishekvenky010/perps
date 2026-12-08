@@ -135,6 +135,21 @@ pub fn initialize_market(
     // zero circuit breaker means "disabled" (major markets).
     require!(max_leverage_bps >= 10_000, ErrorCode::InvalidMarginConfig);
 
+    // A zero feed means the market is order-book priced: the creator seeds
+    // both sides and the last trade is the mark. Those listings are forced
+    // into the pre-market sandbox (at most 2x, breaker always on) because no
+    // external oracle bounds the price.
+    if oracle_price_feed == Pubkey::default() {
+        require!(
+            max_leverage_bps <= 20_000,
+            ErrorCode::InvalidMarginConfig
+        );
+        require!(
+            circuit_breaker_bps > 0 && circuit_breaker_bps <= 2_000,
+            ErrorCode::InvalidMarginConfig
+        );
+    }
+
     let mut bids_slab = ctx.accounts.bids.try_borrow_mut_data()?;
     let mut asks_slab = ctx.accounts.asks.try_borrow_mut_data()?;
     Slab::initialize(&mut bids_slab)?;

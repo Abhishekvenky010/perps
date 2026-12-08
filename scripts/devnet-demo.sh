@@ -80,4 +80,8 @@ echo "  mkt : http://localhost:3000/markets    (market studio)"
 echo "  ctrl: http://localhost:3000/control    (control room)"
 echo
 
+# Next.js only exposes NEXT_PUBLIC_* vars to the browser bundle; mirror the
+# bots' RPC_URL (e.g. Helius devnet from .env) so the UI talks to the same RPC.
+export NEXT_PUBLIC_RPC_URL="${NEXT_PUBLIC_RPC_URL:-$RPC_URL}"
+
 pnpm --filter prime-frontend dev
