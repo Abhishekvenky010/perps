@@ -8,6 +8,8 @@ const fmt = (n: number, d = 2) =>
     maximumFractionDigits: d,
   });
 
+const px = (n: number) => (n >= 1000 ? 1 : n >= 100 ? 2 : n >= 1 ? 3 : n >= 0.1 ? 4 : 6);
+
 export type Snapshot = {
   market: {
     oraclePrice: number;
@@ -39,6 +41,7 @@ export type Snapshot = {
 
 export function AccountPanel({
   snapshot,
+  pair = "SOL-PERP",
   oraclePrice,
   maintenanceBps,
   connected,
@@ -49,6 +52,7 @@ export function AccountPanel({
   onFaucet,
 }: {
   snapshot: Snapshot | null;
+  pair?: string;
   oraclePrice: number;
   maintenanceBps: number;
   connected: boolean;
@@ -161,7 +165,9 @@ export function AccountPanel({
             <div className="mb-3 flex items-baseline justify-between">
               <div className="pp-mono text-2xl font-semibold">
                 {fmt(Math.abs(qty), 4)}{" "}
-                <span className="text-sm font-normal text-white/35">SOL</span>
+                <span className="text-sm font-normal text-white/35">
+                  {pair.split("-")[0]}
+                </span>
               </div>
               <div
                 className={`pp-mono text-right text-sm font-semibold ${
@@ -177,13 +183,13 @@ export function AccountPanel({
             </div>
 
             <dl className="space-y-1.5 text-xs">
-              <Row label="Entry" value={`$${fmt(entry)}`} />
-              <Row label="Mark" value={`$${fmt(mark)}`} />
+              <Row label="Entry" value={`$${fmt(entry, px(entry))}`} />
+              <Row label="Mark" value={`$${fmt(mark, px(mark))}`} />
               <Row label="Margin" value={`$${fmt(margin)}`} />
               <Row label="Notional" value={`$${fmt(notional)}`} />
               <Row
                 label="Liquidation"
-                value={`$${fmt(liq)}`}
+                value={`$${fmt(liq, px(liq))}`}
                 tone="rose"
               />
             </dl>

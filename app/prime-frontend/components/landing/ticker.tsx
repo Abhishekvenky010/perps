@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PAIR } from "@/lib/perp";
 import { getOracle, getVaultBalance } from "@/lib/live";
 
 const fmt = (n: number, d = 2) =>
@@ -73,7 +74,7 @@ export function Ticker() {
 
   const items: Item[] = [
     {
-      label: "SOL-PERP",
+      label: PAIR,
       value: price === null ? "—" : `$${fmt(price)}`,
       tone: price === null ? "muted" : undefined,
     },

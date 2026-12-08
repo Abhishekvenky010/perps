@@ -1,10 +1,12 @@
 /**
  * Permissionless liquidation keeper.
  *
- * Scans every open position for the SOL-PERP market and calls
- * `liquidate_position` as soon as a position's equity falls below maintenance
- * margin. The program pays the caller 50% of the 0.5% notional penalty, so any
- * wallet can run this — it is not a privileged role.
+ * Discovers every live market on the program, marks open positions at the
+ * market's Pyth push-oracle account, and calls `liquidate_position` as soon as
+ * a position's equity falls below maintenance margin. The program pays the
+ * caller 50% of the 0.5% notional penalty, so any wallet can run this — it is
+ * not a privileged role. Sandbox markets are watched with the same loop, which
+ * is also what re-anchors a circuit-broken market.
  *
  *   RPC_URL=... npx tsx keeper/liquidator.ts
  *
@@ -13,8 +15,8 @@
  *   LIQ_INTERVAL   scan interval in ms (default 20000)
  *   LIQ_DRY        "1" to log candidates without sending a transaction
  */
-import { readFileSync } from "node:fs";
 import { getOrCreateAssociatedTokenAccount } from "@solana/spl-token";
+import { getPriceFeedAccountForProgram } from "@pythnetwork/pyth-solana-receiver";
 import {
   anchor,
   fetchPythPrice,
@@ -25,23 +27,16 @@ import {
 } from "../tests/lib";
 import { PublicKey } from "@solana/web3.js";
 
-const devnet = JSON.parse(
-  readFileSync(new URL("../app/prime-frontend/lib/devnet.json", import.meta.url), "utf8")
-);
-
-const MARKET = new PublicKey(devnet.market);
-const CONFIG = new PublicKey(devnet.config);
-const VAULT = new PublicKey(devnet.vault);
-const INSURANCE_FUND = new PublicKey(devnet.insuranceFund);
-const BASE_MINT = new PublicKey(devnet.baseMint);
-const QUOTE_MINT = new PublicKey(devnet.quoteMint);
-const FEED = new PublicKey(devnet.feedAccount);
+const CONFIG = pda.config();
+const VAULT = pda.vault();
+const INSURANCE_FUND = pda.insuranceFund();
 
 const INTERVAL = Number(process.env.LIQ_INTERVAL ?? 20_000);
 const DRY = process.env.LIQ_DRY === "1";
 const PRICE_SCALE = 1_000_000_000;
 const ONE = 1_000_000;
 const BPS = 10_000;
+const MARKET_ACCOUNT_SIZE = 417;
 
 const log = (...a: unknown[]) => console.log(`[liq]`, ...a);
 const fmt = (n: number, d = 2) =>
@@ -49,6 +44,15 @@ const fmt = (n: number, d = 2) =>
     minimumFractionDigits: d,
     maximumFractionDigits: d,
   });
+
+type MarketCtx = {
+  address: PublicKey;
+  pair: string;
+  baseMint: PublicKey;
+  quoteMint: PublicKey;
+  feedAccount: PublicKey;
+  maintenanceBps: number;
+};
 
 /** Mirrors `risk::is_liquidatable` in quote units. */
 function riskOf(
@@ -60,8 +64,24 @@ function riskOf(
   const pnl =
     ((mark - position.entryPrice) * position.quantity) / PRICE_SCALE;
   const equity = position.collateral + pnl;
-  const requirement = (notional * (maintenanceBps / BPS));
+  const requirement = notional * (maintenanceBps / BPS);
   return { notional, pnl, equity, requirement, health: requirement > 0 ? equity / requirement : Infinity };
+}
+
+async function discoverMarkets(program: any): Promise<MarketCtx[]> {
+  // Current layout only; pre-sandbox 401-byte accounts cannot deserialize.
+  const all = await program.account.market.all([{ dataSize: MARKET_ACCOUNT_SIZE }]);
+  return (all as any[]).map(({ publicKey, account }) => ({
+    address: publicKey,
+    pair: account.pair,
+    baseMint: account.baseMint,
+    quoteMint: account.quoteMint,
+    feedAccount: getPriceFeedAccountForProgram(
+      0,
+      Buffer.from(account.oraclePriceFeed.toBuffer())
+    ),
+    maintenanceBps: Number(account.maintainenceMargin),
+  }));
 }
 
 async function main() {
@@ -87,99 +107,106 @@ async function main() {
     log(`funded keeper ${keeper.publicKey.toBase58()} (${sig.slice(0, 8)}…)`);
   }
 
+  const markets = await discoverMarkets(program);
+  if (markets.length === 0) throw new Error("no markets found on program");
+  const quoteMint = markets[0].quoteMint as PublicKey;
+
   const ata = await getOrCreateAssociatedTokenAccount(
     env.connection,
     env.payer,
-    QUOTE_MINT,
+    quoteMint,
     keeper.publicKey
   );
 
   log(`liquidator ${keeper.publicKey.toBase58()}`);
-  log(`watching SOL-PERP every ${INTERVAL / 1000}s${DRY ? " (dry run)" : ""}`);
+  log(
+    `watching ${markets.map((m) => m.pair).join(", ")} every ${
+      INTERVAL / 1000
+    }s${DRY ? " (dry run)" : ""}`
+  );
 
   for (;;) {
     try {
-      const [market, price] = await Promise.all([
-        program.account.market.fetch(MARKET),
-        fetchPythPrice(env.connection, FEED),
-      ]);
-      const maintenanceBps = Number(market.maintainenceMargin);
-      const positions = await program.account.userPosition.all([
-        { memcmp: { offset: 8, bytes: MARKET.toBase58() } },
-      ]);
+      const allPositions = (await program.account.userPosition.all()) as any[];
 
-      const open = positions
-        .map(({ publicKey, account }: any) => ({
-          publicKey,
-          owner: account.owner as PublicKey,
-          quantity: Number(account.quantity) / ONE,
-          collateral: Number(account.collateral) / ONE,
-          entryPrice: Number(account.avgEntryPrice) / PRICE_SCALE,
-        }))
-        .filter((p: any) => p.quantity !== 0);
-
-      if (open.length === 0) {
-        log(`mark $${fmt(price.price)} · no open positions`);
-        await sleep(INTERVAL);
-        continue;
-      }
-
-      let atRisk = 0;
-      for (const p of open) {
-        const r = riskOf(p, price.price, maintenanceBps);
-        if (r.health < 1) {
-          atRisk++;
-          log(
-            `Liquidatable ${p.owner.toBase58().slice(0, 8)}… ` +
-              `${p.quantity > 0 ? "long" : "short"} ${fmt(Math.abs(p.quantity), 3)} SOL ` +
-              `equity $${fmt(r.equity)} < maintenance $${fmt(r.requirement)}`
-          );
-          if (!DRY) {
-            const userAccount = pda.userAccount(p.owner);
-            try {
-              const sig = await program.methods
-                .liquidatePosition()
-                .accounts({
-                  liquidator: keeper.publicKey,
-                  user: p.owner,
-                  userAccount,
-                  userPosition: p.publicKey,
-                  market: MARKET,
-                  config: CONFIG,
-                  baseMint: BASE_MINT,
-                  quoteMint: QUOTE_MINT,
-                  priceUpdate: FEED,
-                  insuranceFund: INSURANCE_FUND,
-                  vault: VAULT,
-                  liquidatorTokenAccount: ata.address,
-                  tokenProgram: TOKEN_PROGRAM_ID,
-                })
-                .signers([keeper])
-                .rpc();
-              log(`liquidated ${sig.slice(0, 8)}…`);
-            } catch (e: any) {
-              log(
-                `liquidation failed: ${e?.error?.errorMessage ?? e?.message ?? e}`
-              );
-            }
-          }
-        } else if (r.health < 1.5) {
-          log(
-            `near margin · ${p.owner.toBase58().slice(0, 8)}… ` +
-              `health ${(r.health * 100).toFixed(0)}%`
-          );
+      for (const market of markets) {
+        let price: Awaited<ReturnType<typeof fetchPythPrice>>;
+        try {
+          price = await fetchPythPrice(env.connection, market.feedAccount);
+        } catch (e: any) {
+          log(`${market.pair} · mark unavailable: ${e?.message ?? e}`);
+          continue;
         }
-      }
 
-      const closest = Math.min(
-        ...open.map((p: any) => riskOf(p, price.price, maintenanceBps).health)
-      );
-      log(
-        `mark $${fmt(price.price)} · ${open.length} open · ${atRisk} liquidatable · ` +
-          `tightest margin ${
-            closest > 10 ? ">1000%" : `${(closest * 100).toFixed(0)}%`
-          }`
-      );
+        const open = allPositions
+          .filter(({ account }) => account.market.equals(market.address))
+          .map(({ publicKey, account }) => ({
+            publicKey,
+            owner: account.owner as PublicKey,
+            quantity: Number(account.quantity) / ONE,
+            collateral: Number(account.collateral) / ONE,
+            entryPrice: Number(account.avgEntryPrice) / PRICE_SCALE,
+          }))
+          .filter((p) => p.quantity !== 0);
+
+        let atRisk = 0;
+        for (const p of open) {
+          const r = riskOf(p, price.price, market.maintenanceBps);
+          if (r.health < 1) {
+            atRisk++;
+            log(
+              `${market.pair} liquidatable ${p.owner.toBase58().slice(0, 8)}… ` +
+                `${p.quantity > 0 ? "long" : "short"} ${fmt(Math.abs(p.quantity), 3)} ` +
+                `equity $${fmt(r.equity)} < maintenance $${fmt(r.requirement)}`
+            );
+            if (!DRY) {
+              try {
+                const sig = await program.methods
+                  .liquidatePosition()
+                  .accounts({
+                    liquidator: keeper.publicKey,
+                    user: p.owner,
+                    userAccount: pda.userAccount(p.owner),
+                    userPosition: p.publicKey,
+                    market: market.address,
+                    config: CONFIG,
+                    baseMint: market.baseMint,
+                    quoteMint: market.quoteMint,
+                    priceUpdate: market.feedAccount,
+                    insuranceFund: INSURANCE_FUND,
+                    vault: VAULT,
+                    liquidatorTokenAccount: ata.address,
+                    tokenProgram: TOKEN_PROGRAM_ID,
+                  })
+                  .signers([keeper])
+                  .rpc();
+                log(`liquidated ${sig.slice(0, 8)}…`);
+              } catch (e: any) {
+                log(
+                  `liquidation failed: ${e?.error?.errorMessage ?? e?.message ?? e}`
+                );
+              }
+            }
+          } else if (r.health < 1.5) {
+            log(
+              `${market.pair} near margin · ${p.owner.toBase58().slice(0, 8)}… ` +
+                `health ${(r.health * 100).toFixed(0)}%`
+            );
+          }
+        }
+
+        const tightest =
+          open.length > 0
+            ? Math.min(...open.map((p) => riskOf(p, price.price, market.maintenanceBps).health))
+            : Infinity;
+        log(
+          `${market.pair} $${fmt(price.price, price.price < 1 ? 6 : 2)} · ` +
+            `${open.length} open · ${atRisk} liquidatable · ` +
+            `tightest ${
+              tightest > 10 ? ">1000%" : `${(tightest * 100).toFixed(0)}%`
+            }`
+        );
+      }
     } catch (e: any) {
       log("scan failed:", e?.message ?? e);
     }

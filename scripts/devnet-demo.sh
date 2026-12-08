@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Starts the full devnet demo: Pyth keeper, cranker, market maker, liquidator
+# Starts the full devnet demo: Pyth keepers, cranker, market maker, liquidator
 # and the Next.js frontend. Ctrl-C stops everything.
 #
 #   pnpm demo
@@ -31,8 +31,13 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 if [[ -n "${PYTH_API_KEY:-}" ]]; then
-  echo "→ pyth keeper"
+  echo "→ pyth keeper (SOL/USD)"
   npx tsx keeper/pyth-keeper.ts >"$LOG_DIR/pyth-keeper.log" 2>&1 &
+  pids+=($!)
+
+  echo "→ pyth keeper (PYTH/USD)"
+  FEED_ID=0bbf28e9a841a1cc788f6a361b17ca072d0ea3098a1e5df1c3922d06719579ff \
+    npx tsx keeper/pyth-keeper.ts >"$LOG_DIR/pyth-keeper-pyth.log" 2>&1 &
   pids+=($!)
 else
   echo "! PYTH_API_KEY is not set — skipping the price keeper."
@@ -56,8 +61,10 @@ sleep 2
 echo
 echo "  logs: $LOG_DIR"
 echo "  rpc : $RPC_URL"
-echo "  site: http://localhost:3000       (landing)"
-echo "  app : http://localhost:3000/app   (terminal)"
+echo "  site: http://localhost:3000            (landing)"
+echo "  app : http://localhost:3000/app        (terminal)"
+echo "  mkt : http://localhost:3000/markets    (market studio)"
+echo "  ctrl: http://localhost:3000/control    (control room)"
 echo
 
 pnpm --filter prime-frontend dev

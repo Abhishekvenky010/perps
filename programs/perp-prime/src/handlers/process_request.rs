@@ -5,7 +5,7 @@ use anchor_lang::prelude::*;
 use anchor_spl::token_interface::Mint;
 use bytemuck::{bytes_of, checked::cast};
 
-use crate::{oracle, AnyEvent, CancelEventPod, EventQueueAccount, EventQueueEntry, FillEventPod, GlobalConfig, Market, OpenOrdersAccount, OrderSide, OrderStatus, RequestItem, RequestQueueAccount, RequestType, Slab, SlabNode, array_to_pubkey, error::ErrorCode, pubkey_to_array};
+use crate::{oracle, risk, AnyEvent, CancelEventPod, EventQueueAccount, EventQueueEntry, FillEventPod, GlobalConfig, Market, OpenOrdersAccount, OrderSide, OrderStatus, RequestItem, RequestQueueAccount, RequestType, Slab, SlabNode, array_to_pubkey, error::ErrorCode, pubkey_to_array};
 
 fn emit_fill_event(
     event_queue: &mut std::cell::RefMut<'_, EventQueueAccount>,
@@ -231,6 +231,30 @@ pub fn process_request(ctx:Context<ProcessRequest>,pair:String)->Result<()>{
         market.last_funding_time = current_ts;
     }
 
+    // Read the mark before matching so the sandbox circuit breaker can reject
+    // a fill. Only new exposure is halted: cancels and liquidations must always
+    // clear, which is also how a halted market re-anchors to a new price.
+    let oracle_price = oracle::read_price(
+        &ctx.accounts.price_update.to_account_info(),
+        market.oracle_price_feed.to_bytes(),
+    )?;
+
+    if taker_order.request_type == OPEN
+        && risk::circuit_breaker_tripped(
+            market.last_oracle_price,
+            oracle_price,
+            market.circuit_breaker_bps,
+        )
+    {
+        msg!(
+            "circuit breaker: mark {} vs last {} exceeds {} bps",
+            oracle_price,
+            market.last_oracle_price,
+            market.circuit_breaker_bps
+        );
+        return Err(error!(ErrorCode::CircuitBreakerTripped));
+    }
+
     match taker_order.request_type {
         OPEN => {
             handle_place_order(&taker_order, &mut open_orders_account, &mut *bids, &mut *asks, &mut event_queue,&mut market)?;
@@ -249,10 +273,6 @@ pub fn process_request(ctx:Context<ProcessRequest>,pair:String)->Result<()>{
     request_queue.pop()?;
 
     // Funding is priced off the live Pyth mark versus the last traded price.
-    let oracle_price = oracle::read_price(
-        &ctx.accounts.price_update.to_account_info(),
-        market.oracle_price_feed.to_bytes(),
-    )?;
     market.last_oracle_price = oracle_price;
 
     // Funding accrual is intentionally disabled in this build. The original

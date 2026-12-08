@@ -113,6 +113,12 @@ pub enum ErrorCode {
     #[msg("Insufficient margin for the requested size")]
     InvalidLeverage,
 
+    #[msg("Requested leverage exceeds this market's sandbox cap")]
+    MaxLeverageExceeded,
+
+    #[msg("Circuit breaker: price moved too far in one step; new exposure paused")]
+    CircuitBreakerTripped,
+
     #[msg("Position is healthy and cannot be liquidated")]
     PositionHealthy,
 

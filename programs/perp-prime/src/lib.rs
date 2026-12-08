@@ -34,6 +34,8 @@ pub mod perp_prime {
         quote_mint: Pubkey,
         base_lot_size: u64,
         quote_lot_size: u64,
+        max_leverage_bps: u64,
+        circuit_breaker_bps: u64,
     ) -> Result<()> {
         handlers::initialize_market(
             ctx,
@@ -47,6 +49,8 @@ pub mod perp_prime {
             quote_mint,
             base_lot_size,
             quote_lot_size,
+            max_leverage_bps,
+            circuit_breaker_bps,
         )?;
         Ok(())
     }

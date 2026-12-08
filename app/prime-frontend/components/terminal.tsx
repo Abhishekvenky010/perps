@@ -9,6 +9,7 @@ import { OrderBook } from "./order-book";
 import { OrdersActivity } from "./orders-activity";
 import { PriceChart } from "./price-chart";
 import { TradeForm } from "./trade-form";
+import { Symbol } from "./symbol";
 import { appendTick, loadTicks, type Tick } from "@/lib/history";
 import {
   cancelOrders,
@@ -19,12 +20,22 @@ import {
   fetchOpenInterest,
   fetchOracle,
   fetchSnapshot,
+  FEED_ID,
+  MARKET,
   placeOrder,
   withdraw,
+  SOL_MARKET,
   type Activity,
   type Book,
+  type MarketRef,
   type WalletLike,
 } from "@/lib/perp";
+import {
+  fetchMarkets,
+  fmtPrice,
+  toMarketRef,
+  type MarketMeta,
+} from "@/lib/markets";
 
 type Oracle = { price: number; conf: number; publishTime: number };
 type Status = { kind: "ok" | "err" | "info"; text: string } | null;
@@ -60,34 +71,68 @@ export default function Terminal() {
   const [oi, setOi] = useState<{ quantity: number; count: number } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>(null);
+  const [markets, setMarkets] = useState<MarketMeta[]>([]);
+  const [marketAddress, setMarketAddress] = useState(MARKET.toBase58());
+
+  const selected = markets.find((m) => m.address === marketAddress) ?? null;
+  const marketRef = useMemo<MarketRef>(
+    () => (selected ? toMarketRef(selected) : SOL_MARKET),
+    [selected]
+  );
+  const slug = marketRef.pair;
 
   const refresh = useCallback(async () => {
     try {
-      setSnapshot(await fetchSnapshot(publicKey ?? null));
+      setSnapshot(await fetchSnapshot(publicKey ?? null, marketRef));
     } catch (e) {
       console.error("snapshot", e);
     }
-  }, [publicKey]);
-
-  useEffect(() => {
-    refresh();
-    const id = setInterval(refresh, 4000);
-    return () => clearInterval(id);
-  }, [refresh]);
-
-  useEffect(() => {
-    const seeded = loadTicks();
-    if (seeded.length) setHistory(seeded);
-  }, []);
+  }, [publicKey, marketRef]);
 
   useEffect(() => {
     let alive = true;
     const tick = async () => {
       try {
-        const o = await fetchOracle();
+        const list = await fetchMarkets();
+        if (!alive) return;
+        setMarkets(list);
+        // The canonical SOL market is the default; keep a valid selection if
+        // the registry changes under us.
+        setMarketAddress((cur) =>
+          list.some((m) => m.address === cur)
+            ? cur
+            : list[0]?.address ?? cur
+        );
+      } catch (e) {
+        console.error("markets", e);
+      }
+    };
+    tick();
+    const id = setInterval(tick, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, []);
+
+  // Deep link from the Market Studio: /app?market=<address>.
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("market");
+    if (requested) setMarketAddress(requested);
+  }, []);
+
+  useEffect(() => {
+    setHistory(loadTicks(slug));
+  }, [slug]);
+
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => {
+      try {
+        const o = await fetchOracle(marketRef);
         if (!alive) return;
         setOracle(o);
-        setHistory((h) => appendTick(h, o.price));
+        setHistory((h) => appendTick(slug, h, o.price));
       } catch (e) {
         console.error("oracle", e);
       }
@@ -98,13 +143,13 @@ export default function Terminal() {
       alive = false;
       clearInterval(id);
     };
-  }, []);
+  }, [marketRef, slug]);
 
   useEffect(() => {
     let alive = true;
     const tick = async () => {
       try {
-        const b = await fetchBook();
+        const b = await fetchBook(marketRef);
         if (alive) setBook(b);
       } catch (e) {
         console.error("book", e);
@@ -116,13 +161,13 @@ export default function Terminal() {
       alive = false;
       clearInterval(id);
     };
-  }, []);
+  }, [marketRef]);
 
   useEffect(() => {
     let alive = true;
     const tick = async () => {
       try {
-        const stats = await fetchOpenInterest();
+        const stats = await fetchOpenInterest(marketRef);
         if (alive) setOi(stats);
       } catch (e) {
         console.error("open interest", e);
@@ -134,7 +179,7 @@ export default function Terminal() {
       alive = false;
       clearInterval(id);
     };
-  }, []);
+  }, [marketRef]);
 
   useEffect(() => {
     let alive = true;
@@ -191,13 +236,17 @@ export default function Terminal() {
     run("trade", async () => {
       if (!wallet) throw new Error("Connect a wallet first");
       if (!oracle) throw new Error("Oracle price unavailable");
-      await placeOrder(wallet, {
-        side,
-        marginUsdc: margin,
-        leverage,
-        oraclePrice: oracle.price,
-        limitPrice,
-      });
+      await placeOrder(
+        wallet,
+        {
+          side,
+          marginUsdc: margin,
+          leverage,
+          oraclePrice: oracle.price,
+          limitPrice,
+        },
+        marketRef
+      );
       return limitPrice
         ? `Limit order resting at $${fmt(limitPrice)}. Cancel it from Open orders any time.`
         : "Order accepted on-chain. The crank matches it in a couple of seconds.";
@@ -238,14 +287,14 @@ export default function Terminal() {
   const handleClose = () =>
     run("close", async () => {
       if (!wallet) throw new Error("Connect a wallet first");
-      await closePosition(wallet);
+      await closePosition(wallet, marketRef);
       return "Position closed at the Pyth mark; PnL settled to collateral.";
     });
 
   const handleCancel = (id: number) =>
     run("cancel", async () => {
       if (!wallet) throw new Error("Connect a wallet first");
-      await cancelOrders(wallet, [id]);
+      await cancelOrders(wallet, [id], marketRef);
       return "Cancel requested — the crank removes it from the book.";
     });
 
@@ -261,6 +310,11 @@ export default function Terminal() {
   const available = snapshot?.userAccount?.available ?? 0;
   const bestAsk = book.asks[0]?.price ?? 0;
   const mark = price || bestAsk;
+  const feedId = selected?.feedId ?? FEED_ID;
+  const feedShort = `${feedId.slice(0, 6)}…${feedId.slice(-4)}`;
+  const maxLeverage = selected
+    ? selected.maxLeverageBps / 10_000
+    : 10_000 / Math.max(initialBps, 1);
 
   return (
     <div className="min-h-screen">
@@ -308,9 +362,60 @@ export default function Terminal() {
                 ±${fmt(oracle?.conf ?? 0)}
               </span>
             </div>
+            <Link
+              href="/control"
+              className="hidden rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 text-[11px] text-white/55 transition-colors hover:text-white sm:block"
+            >
+              Control room
+            </Link>
             <WalletMultiButton />
           </div>
         </header>
+
+        {/* market switcher — every market here was created permissionlessly */}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-[9.5px] uppercase tracking-[0.14em] text-white/25">
+            markets
+          </span>
+          {markets.length === 0 && (
+            <span className="pp-mono rounded-full border border-white/[0.08] px-2.5 py-1 text-[10.5px] text-white/40">
+              {marketRef.pair}
+            </span>
+          )}
+          {markets.map((m) => {
+            const active = m.address === marketAddress;
+            const px = m.lastOraclePrice || m.lastPrice;
+            return (
+              <button
+                key={m.address}
+                onClick={() => {
+                  if (m.address === marketAddress) return;
+                  setMarketAddress(m.address);
+                  setOracle(null);
+                  setBook(EMPTY_BOOK);
+                  setOi(null);
+                  setStatus(null);
+                }}
+                className={`flex items-center gap-2 rounded-full border px-2.5 py-1 text-[10.5px] transition-colors ${
+                  active
+                    ? "border-[#22f26c]/35 bg-[#22f26c]/10 text-white"
+                    : "border-white/[0.08] bg-white/[0.02] text-white/50 hover:text-white/80"
+                }`}
+              >
+                <span className={active ? "font-semibold" : ""}>{m.pair}</span>
+                {px > 0 && (
+                  <span className="pp-mono text-white/45">${fmtPrice(px)}</span>
+                )}
+              </button>
+            );
+          })}
+          <Link
+            href="/markets"
+            className="ml-auto rounded-full border border-[#22f26c]/25 bg-[#22f26c]/[0.06] px-2.5 py-1 text-[10.5px] text-[#7cf0ae] transition-colors hover:bg-[#22f26c]/10"
+          >
+            Market Studio →
+          </Link>
+        </div>
 
         {/* pipeline strip */}
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-white/[0.06] bg-white/[0.015] px-3.5 py-2">
@@ -341,27 +446,17 @@ export default function Terminal() {
             <section className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0e1015]">
               <div className="flex flex-wrap items-start justify-between gap-4 px-4 pb-2 pt-3.5">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-semibold tracking-tight text-white/90">
-                      SOL-PERP
-                    </span>
-                    <span className="rounded bg-[#22f26c]/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.08em] text-[#22f26c]">
-                      perp
-                    </span>
-                    <span className="rounded border border-white/10 px-1.5 py-0.5 text-[9px] uppercase tracking-[0.08em] text-white/35">
-                      isolated
-                    </span>
-                  </div>
+                  <Symbol pair={marketRef.pair} />
                   <div className="mt-1.5 flex items-baseline gap-3">
                     <span className="pp-mono text-[27px] font-medium leading-none tracking-tight text-white">
-                      ${fmt(price)}
+                      ${fmtPrice(price)}
                     </span>
                     <span
                       className={`pp-mono text-[11.5px] ${
                         up ? "text-[#2ee6a8]" : "text-[#ff5f7d]"
                       }`}
                     >
-                      {up ? "▲" : "▼"} ${fmt(Math.abs(delta))}
+                      {up ? "▲" : "▼"} ${fmtPrice(Math.abs(delta))}
                     </span>
                   </div>
                 </div>
@@ -369,7 +464,7 @@ export default function Terminal() {
                 <div className="grid grid-cols-3 gap-5 text-right">
                   <Metric
                     label="Oracle"
-                    value={`±$${fmt(oracle?.conf ?? 0)}`}
+                    value={`±$${fmtPrice(oracle?.conf ?? 0)}`}
                   />
                   <Metric
                     label="Vault TVL"
@@ -391,7 +486,7 @@ export default function Terminal() {
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-white/[0.06] px-4 py-2 text-[10px] text-white/30">
                 <span>
                   feed{" "}
-                  <span className="pp-mono text-white/45">ef0d8b…b56d</span>
+                  <span className="pp-mono text-white/45">{feedShort}</span>
                 </span>
                 <span>
                   seq{" "}
@@ -402,7 +497,7 @@ export default function Terminal() {
                 <span>
                   max{" "}
                   <span className="pp-mono text-white/45">
-                    {(10_000 / Math.max(initialBps, 1)).toFixed(0)}x
+                    {maxLeverage.toFixed(0)}x
                   </span>
                 </span>
                 <span className="ml-auto flex items-center gap-1.5">
@@ -413,6 +508,7 @@ export default function Terminal() {
             </section>
 
             <OrdersActivity
+              pair={marketRef.pair}
               orders={snapshot?.openOrders ?? []}
               activity={activity}
               busy={busy !== null}
@@ -442,7 +538,7 @@ export default function Terminal() {
                   label="Last trade"
                   value={
                     snapshot?.market.lastPrice
-                      ? `$${fmt(snapshot.market.lastPrice)}`
+                      ? `$${fmtPrice(snapshot.market.lastPrice)}`
                       : "—"
                   }
                 />
@@ -465,6 +561,8 @@ export default function Terminal() {
                 </span>
               </header>
               <TradeForm
+                pair={marketRef.pair}
+                maxLeverage={maxLeverage}
                 oraclePrice={price}
                 available={available}
                 maintenanceBps={maintenanceBps}
@@ -477,6 +575,7 @@ export default function Terminal() {
 
             <AccountPanel
               snapshot={snapshot}
+              pair={marketRef.pair}
               oraclePrice={price}
               maintenanceBps={maintenanceBps}
               connected={connected}

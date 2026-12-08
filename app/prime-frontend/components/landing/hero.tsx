@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getOracle, getVaultBalance, marketMeta, type Oracle } from "@/lib/live";
 import { appendTick, loadTicks, type Tick } from "@/lib/history";
+import { Symbol } from "@/components/symbol";
 
 const fmt = (n: number, d = 2) =>
   n.toLocaleString("en-US", {
@@ -86,7 +87,7 @@ export function Hero() {
     alive.current = true;
     // Seeding from storage has to happen after hydration; the server markup
     // cannot know what this browser observed.
-    const seeded = loadTicks();
+    const seeded = loadTicks("sol-perp");
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (seeded.length > 1) setTicks(seeded);
 
@@ -95,7 +96,7 @@ export function Hero() {
         const o = await getOracle();
         if (!alive.current) return;
         setOracle(o);
-        setTicks((h) => appendTick(h, o.price));
+        setTicks((h) => appendTick("sol-perp", h, o.price));
         setAge(Math.max(0, Math.floor(Date.now() / 1000) - o.publishTime));
         setFailed(false);
       } catch {
@@ -160,15 +161,16 @@ export function Hero() {
           </p>
 
           <h1 className="pp-display mt-6">
-            Perpetual futures,
+            perpPrime: Permissionless perps,
             <br />
-            <em>matched on-chain.</em>
+            <em>built safely.</em>
           </h1>
 
           <p className="pp-lead mt-6 max-w-[30rem]">
             Orders enter an on-chain request queue. A permissionless crank matches
             them against an on-chain book, and the program settles every fill
-            against a Pyth price feed. No backend decides anything.
+            against a Pyth price feed. New listings run in a bounded-risk
+            sandbox: capped leverage, circuit breakers, isolated margin.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -200,14 +202,9 @@ export function Hero() {
 
         {/* Live market panel */}
         <div className="pp-card relative overflow-hidden p-0">
-          <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
-            <div className="flex items-center gap-2">
-              <span className="text-[13px] font-semibold tracking-tight">
-                SOL-PERP
-              </span>
-              <span className="rounded bg-[#22f26c]/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-[#22f26c]">
-                perp
-              </span>
+            <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Symbol />
             </div>
             <span className="flex items-center gap-1.5 text-[10px] uppercase tracking-[0.14em] text-white/35">
               <span className="live-dot h-1 w-1 rounded-full bg-[#22f26c]" />

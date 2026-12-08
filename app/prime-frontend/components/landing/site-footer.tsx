@@ -31,6 +31,11 @@ export function SiteFooter() {
                 </Link>
               </li>
               <li>
+                <Link href="/control" className="hover:text-white">
+                  Control room
+                </Link>
+              </li>
+              <li>
                 <a href="#instructions" className="hover:text-white">
                   Instructions
                 </a>
@@ -55,7 +60,7 @@ export function SiteFooter() {
             <ul className="mt-4 space-y-2.5 text-[13px] text-white/55">
               <li>
                 <a
-                  href="https://github.com/Jayant818/perpPrime"
+                  href="https://github.com/Abhishekvenky010/perps"
                   target="_blank"
                   rel="noreferrer"
                   className="hover:text-white"

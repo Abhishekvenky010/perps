@@ -32,7 +32,7 @@ import {
   TOKEN_PROGRAM_ID,
   ASSOCIATED_TOKEN_PROGRAM_ID,
 } from "@solana/spl-token";
-import idl from "../target/idl/perp_prime.json";
+import idl from "../app/prime-frontend/lib/perp_idl.json";
 
 export const RPC_URL = process.env.RPC_URL ?? "http://127.0.0.1:8899";
 export const PROGRAM_ID = new PublicKey((idl as any).address);

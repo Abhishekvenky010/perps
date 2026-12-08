@@ -94,7 +94,9 @@ async function main() {
       baseMint,
       usdcMint,
       new BN(1),
-      new BN(1)
+      new BN(1),
+      new BN(100_000), // 10x max leverage
+      new BN(1_000) // 10% circuit breaker
     )
     .accounts({
       signer: payer.publicKey,

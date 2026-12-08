@@ -8,6 +8,8 @@ const fmt = (n: number, d = 2) =>
     maximumFractionDigits: d,
   });
 
+const px = (n: number) => (n >= 1000 ? 1 : n >= 100 ? 2 : n >= 1 ? 3 : n >= 0.1 ? 4 : 6);
+
 const LEVELS = 7;
 
 function Level({
@@ -38,7 +40,7 @@ function Level({
           side === "ask" ? "text-[#ff8fa3]" : "text-[#5ef2a2]"
         }`}
       >
-        {fmt(level.price)}
+        {fmt(level.price, px(level.price))}
       </span>
       <span className="pp-mono relative text-right text-white/70">
         {fmt(level.quantity, 3)}
@@ -128,14 +130,14 @@ export function OrderBook({
 
           <div className="flex items-center justify-between border-y border-white/[0.06] bg-white/[0.02] px-3 py-2">
             <div className="pp-mono text-[15px] font-medium text-white/95">
-              ${fmt(mark)}
+              ${fmt(mark, px(mark))}
             </div>
             <div className="text-right">
               <div className="text-[9px] uppercase tracking-[0.08em] text-white/30">
                 spread
               </div>
               <div className="pp-mono text-[10.5px] text-white/55">
-                ${fmt(spread)} · {spreadBps.toFixed(1)} bps
+                ${fmt(spread, px(spread))} · {spreadBps.toFixed(1)} bps
               </div>
             </div>
           </div>

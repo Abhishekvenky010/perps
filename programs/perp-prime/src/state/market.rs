@@ -35,4 +35,10 @@ pub struct Market{
     pub asks_bump: u8,
     pub event_queue_bump: u8,
     pub request_queue_bump: u8,
+    /// Pre-market sandbox: maximum leverage scaled by 10_000.
+    /// 20_000 == 2x, 100_000 == 10x. Enforced at order placement.
+    pub max_leverage_bps: u64,
+    /// Pre-market sandbox: reject new exposure when the mark moves more than
+    /// this many bps in a single observation. 0 disables the breaker.
+    pub circuit_breaker_bps: u64,
 }

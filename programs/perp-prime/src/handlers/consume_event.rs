@@ -331,13 +331,18 @@ fn apply_fill<'info>(
             .checked_div(crate::PRICE_SCALE)
             .ok_or(error!(ErrorCode::DivisonUnderFlow))?;
 
-        let released_margin = if qty == 0 {
+        // Release the *position's* margin pro-rata, not the incoming order's
+        // margin. A reducing order can have more margin locked than the
+        // position it closes (different leverage, or a larger reduce-only
+        // order), and subtracting the order margin from the position used to
+        // underflow and wedge the event queue.
+        let released_margin = if old_abs == 0 {
             0
         } else {
-            (margin_delta as u128)
+            (position.collateral as u128)
                 .checked_mul(closed as u128)
                 .ok_or(error!(ErrorCode::MathError))?
-                .checked_div(qty as u128)
+                .checked_div(old_abs as u128)
                 .ok_or(error!(ErrorCode::DivisonUnderFlow))? as u64
         };
 
@@ -364,10 +369,12 @@ fn apply_fill<'info>(
                 .checked_sub(released_margin)
                 .ok_or(error!(ErrorCode::SubtractionUnderFlow))?;
             position.quantity = new_qty;
+            // The position gives back its pro-rata margin; the margin that was
+            // locked for this (now filled) order also returns to the trader.
             credit_user_account(
                 remaining,
                 owner_pk,
-                released_margin as i128 + realized_pnl,
+                released_margin as i128 + margin_delta as i128 + realized_pnl,
                 realized_pnl,
             )?;
         }

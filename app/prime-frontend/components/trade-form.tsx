@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { PAIR } from "@/lib/perp";
 
 const fmt = (n: number, d = 2) =>
   n.toLocaleString("en-US", {
@@ -8,7 +9,11 @@ const fmt = (n: number, d = 2) =>
     maximumFractionDigits: d,
   });
 
+const px = (n: number) => (n >= 1000 ? 1 : n >= 100 ? 2 : n >= 1 ? 3 : n >= 0.1 ? 4 : 6);
+
 export function TradeForm({
+  pair = PAIR,
+  maxLeverage = 10,
   oraclePrice,
   available,
   maintenanceBps,
@@ -17,6 +22,9 @@ export function TradeForm({
   busy,
   onTrade,
 }: {
+  pair?: string;
+  /** Market-level sandbox cap (e.g. 2 for a pre-market listing). */
+  maxLeverage?: number;
   oraclePrice: number;
   available: number;
   maintenanceBps: number;
@@ -33,14 +41,19 @@ export function TradeForm({
   const [side, setSide] = useState<"long" | "short">("long");
   const [type, setType] = useState<"market" | "limit">("market");
   const [margin, setMargin] = useState("50");
+  const cap = Math.max(1, Math.min(10, Math.floor(maxLeverage)));
   const [leverage, setLeverage] = useState(5);
   const [limit, setLimit] = useState("");
+
+  // A market can lower its on-chain cap under a live session; clamp at render
+  // time instead of syncing state in an effect.
+  const lev = Math.min(leverage, cap);
 
   const marginNum = Number(margin) || 0;
   const limitNum = Number(limit) || 0;
   const entry =
     type === "limit" && limitNum > 0 ? limitNum : oraclePrice;
-  const notional = marginNum * leverage;
+  const notional = marginNum * lev;
   const size = entry > 0 ? notional / entry : 0;
   const minMargin = (notional * initialBps) / 10_000;
 
@@ -146,7 +159,7 @@ export function TradeForm({
               onChange={(e) => setLimit(e.target.value.replace(/[^0-9.]/g, ""))}
               inputMode="decimal"
               className="pp-mono h-10 w-full bg-transparent text-[15px] outline-none placeholder:text-white/20"
-              placeholder={oraclePrice ? fmt(oraclePrice) : "0.00"}
+              placeholder={oraclePrice ? fmt(oraclePrice, px(oraclePrice)) : "0.00"}
             />
             <span className="text-[10px] text-white/30">USDC</span>
           </div>
@@ -181,20 +194,29 @@ export function TradeForm({
 
       <div>
         <div className="mb-1.5 flex items-center justify-between text-[11px] text-white/40">
-          <span>Leverage</span>
-          <span className="pp-mono text-white/85">{leverage}x</span>
+          <span>
+            Leverage
+            {cap < 10 && (
+              <span className="ml-1.5 rounded bg-[#ffb347]/10 px-1.5 py-0.5 text-[9px] uppercase tracking-[0.08em] text-[#ffb347]">
+                sandbox {cap}x cap
+              </span>
+            )}
+          </span>
+          <span className="pp-mono text-white/85">{lev}x</span>
         </div>
         <input
           type="range"
           min={1}
-          max={10}
+          max={cap}
           step={1}
-          value={leverage}
+          value={lev}
           onChange={(e) => setLeverage(Number(e.target.value))}
           className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-white/10 accent-[#22f26c]"
         />
         <div className="mt-1 flex justify-between text-[10px] text-white/25">
-          {[1, 2, 5, 10].map((l) => (
+          {[1, 2, 5, 10]
+            .filter((l) => l <= cap)
+            .map((l) => (
             <button
               key={l}
               onClick={() => setLeverage(l)}
@@ -209,22 +231,22 @@ export function TradeForm({
       <dl className="space-y-2 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 text-[11.5px]">
         <Row
           label={type === "limit" ? "Limit price" : "Entry (Pyth mark)"}
-          value={`$${fmt(entry)}`}
+          value={`$${fmt(entry, px(entry))}`}
         />
         <Row
           label="Position size"
-          value={`${fmt(size, 4)} SOL`}
+          value={`${fmt(size, 4)} ${pair.split("-")[0]}`}
           accent={side === "long" ? "emerald" : "rose"}
         />
         <Row label="Notional" value={`$${fmt(notional)}`} />
         <Row
           label="Est. liquidation"
-          value={liq > 0 ? `$${fmt(liq)}` : "—"}
+          value={liq > 0 ? `$${fmt(liq, px(liq))}` : "—"}
           accent="rose"
         />
         <Row
           label="Maintenance"
-          value={`${(maintenanceBps / 100).toFixed(2)}% · ${leverage}x`}
+          value={`${(maintenanceBps / 100).toFixed(2)}% · ${lev}x`}
         />
       </dl>
 
@@ -235,7 +257,7 @@ export function TradeForm({
       )}
       {marginNum > 0 && marginNum < minMargin && (
         <p className="text-[11px] text-amber-300/90">
-          Below the initial margin for {leverage}x — raise margin or lower
+          Below the initial margin for {lev}x — raise margin or lower
           leverage.
         </p>
       )}
@@ -246,7 +268,7 @@ export function TradeForm({
           onTrade(
             side,
             marginNum,
-            leverage,
+            lev,
             type === "limit" ? limitNum : undefined
           )
         }
@@ -260,7 +282,7 @@ export function TradeForm({
           ? "Submitting…"
           : disabled
           ? "Connect wallet to trade"
-          : `${side === "long" ? "Long" : "Short"} SOL-PERP ${
+          : `${side === "long" ? "Long" : "Short"} ${pair} ${
               type === "limit" ? "· limit" : ""
             }`}
       </button>

@@ -40,6 +40,31 @@ export const PAIR = "SOL-PERP";
 export const ONE = 1_000_000;
 export const PRICE_SCALE = 1_000_000_000;
 
+/** Everything a call needs to target one market. Defaults to SOL-PERP. */
+export type MarketRef = {
+  address: PublicKey;
+  pair: string;
+  baseMint: PublicKey;
+  quoteMint: PublicKey;
+  requestQueue: PublicKey;
+  eventQueue: PublicKey;
+  bids: PublicKey;
+  asks: PublicKey;
+  feedAccount: PublicKey;
+};
+
+export const SOL_MARKET: MarketRef = {
+  address: MARKET,
+  pair: PAIR,
+  baseMint: BASE_MINT,
+  quoteMint: QUOTE_MINT,
+  requestQueue: REQUEST_QUEUE,
+  eventQueue: EVENT_QUEUE,
+  bids: BIDS,
+  asks: ASKS,
+  feedAccount: FEED_ACCOUNT,
+};
+
 export type WalletLike = {
   publicKey: PublicKey;
   signTransaction: <T extends Transaction | VersionedTransaction>(
@@ -60,18 +85,18 @@ export function getProgram(wallet?: WalletLike | null): any {
   return new Program(idl as any, { connection } as any);
 }
 
-export function userPdas(owner: PublicKey) {
+export function userPdas(owner: PublicKey, market: MarketRef = SOL_MARKET) {
   return {
     userAccount: PublicKey.findProgramAddressSync(
       [Buffer.from("user_account"), owner.toBuffer()],
       PROGRAM_ID
     )[0],
     userPosition: PublicKey.findProgramAddressSync(
-      [Buffer.from("user_position"), owner.toBuffer(), MARKET.toBuffer()],
+      [Buffer.from("user_position"), owner.toBuffer(), market.address.toBuffer()],
       PROGRAM_ID
     )[0],
     openOrders: PublicKey.findProgramAddressSync(
-      [Buffer.from("open_orders"), owner.toBuffer(), MARKET.toBuffer()],
+      [Buffer.from("open_orders"), owner.toBuffer(), market.address.toBuffer()],
       PROGRAM_ID
     )[0],
   };
@@ -88,8 +113,8 @@ export function decodePriceUpdate(data: Buffer) {
   return { price: human(price), conf: human(conf), publishTime };
 }
 
-export async function fetchOracle() {
-  const info = await connection.getAccountInfo(FEED_ACCOUNT);
+export async function fetchOracle(market: MarketRef = SOL_MARKET) {
+  const info = await connection.getAccountInfo(market.feedAccount);
   if (!info) throw new Error("Pyth price account not found");
   return decodePriceUpdate(info.data);
 }
@@ -159,10 +184,12 @@ function decodeSlabLevels(data: Buffer): BookLevel[] {
   return levels;
 }
 
-export async function fetchBook(): Promise<Book> {
+export async function fetchBook(
+  market: MarketRef = SOL_MARKET
+): Promise<Book> {
   const [bidsInfo, asksInfo] = await Promise.all([
-    connection.getAccountInfo(BIDS),
-    connection.getAccountInfo(ASKS),
+    connection.getAccountInfo(market.bids),
+    connection.getAccountInfo(market.asks),
   ]);
   const bids = bidsInfo ? decodeSlabLevels(bidsInfo.data) : [];
   const asks = asksInfo ? decodeSlabLevels(asksInfo.data) : [];
@@ -179,6 +206,7 @@ export type Activity = {
   signature: string;
   blockTime: number | null;
   instruction: string | null;
+  signer: string | null;
   fills: { price: number; quantity: number }[];
 };
 
@@ -197,6 +225,7 @@ const INSTRUCTION_LABEL: Record<string, string> = {
 
 const instructionCache = new Map<string, string | null>();
 const fillsCache = new Map<string, { price: number; quantity: number }[]>();
+const signerCache = new Map<string, string | null>();
 
 export async function fetchActivity(limit = 8): Promise<Activity[]> {
   const signatures = await connection.getSignaturesForAddress(PROGRAM_ID, {
@@ -208,6 +237,8 @@ export async function fetchActivity(limit = 8): Promise<Activity[]> {
     recent.map(async (s) => {
       let instruction: string | null = instructionCache.get(s.signature) ?? null;
       const fills = fillsCache.get(s.signature) ?? [];
+      let signer: string | null = signerCache.get(s.signature) ?? null;
+
       if (!instructionCache.has(s.signature)) {
         try {
           const tx = await connection.getParsedTransaction(s.signature, {
@@ -229,25 +260,34 @@ export async function fetchActivity(limit = 8): Promise<Activity[]> {
               });
             }
           }
+          signer =
+            tx?.transaction.message.accountKeys[0]?.pubkey?.toBase58() ?? null;
         } catch {
           instruction = null;
+          signer = null;
         }
         instructionCache.set(s.signature, instruction);
         fillsCache.set(s.signature, fills);
+        signerCache.set(s.signature, signer);
       }
+
       return {
         signature: s.signature,
         blockTime: s.blockTime ?? null,
         instruction,
+        signer,
         fills,
       };
     })
   );
 }
 
-export async function fetchSnapshot(owner?: PublicKey | null) {
+export async function fetchSnapshot(
+  owner?: PublicKey | null,
+  marketRef: MarketRef = SOL_MARKET
+) {
   const program = getProgram();
-  const market: any = await program.account.market.fetch(MARKET);
+  const market: any = await program.account.market.fetch(marketRef.address);
 
   let userAccount: any = null;
   let position: any = null;
@@ -262,8 +302,10 @@ export async function fetchSnapshot(owner?: PublicKey | null) {
     .catch(() => null);
 
   if (owner) {
-    const { userAccount: ua, userPosition: up, openOrders: oo } =
-      userPdas(owner);
+    const { userAccount: ua, userPosition: up, openOrders: oo } = userPdas(
+      owner,
+      marketRef
+    );
     const [uaInfo, upInfo, ooInfo, vaultInfo] = await Promise.all([
       connection.getAccountInfo(ua),
       connection.getAccountInfo(up),
@@ -322,10 +364,10 @@ export async function fetchSnapshot(owner?: PublicKey | null) {
  * program owns. There are only a handful on devnet, so a client-side scan is
  * cheaper and more honest than trusting a cached number.
  */
-export async function fetchOpenInterest() {
+export async function fetchOpenInterest(market: MarketRef = SOL_MARKET) {
   const program = getProgram();
   const positions = await program.account.userPosition.all([
-    { memcmp: { offset: 8, bytes: MARKET.toBase58() } },
+    { memcmp: { offset: 8, bytes: market.address.toBase58() } },
   ]);
   let quantity = 0;
   let count = 0;
@@ -338,8 +380,11 @@ export async function fetchOpenInterest() {
   return { quantity, count };
 }
 
-export async function ensureOpenOrders(wallet: WalletLike) {
-  const { openOrders } = userPdas(wallet.publicKey);
+export async function ensureOpenOrders(
+  wallet: WalletLike,
+  market: MarketRef = SOL_MARKET
+) {
+  const { openOrders } = userPdas(wallet.publicKey, market);
   if (await connection.getAccountInfo(openOrders)) return;
   const program = getProgram(wallet);
   await program.methods
@@ -347,7 +392,7 @@ export async function ensureOpenOrders(wallet: WalletLike) {
     .accounts({
       signer: wallet.publicKey,
       openOrdersAccount: openOrders,
-      market: MARKET,
+      market: market.address,
       systemProgram: new PublicKey("11111111111111111111111111111111"),
     })
     .rpc();
@@ -362,11 +407,15 @@ export async function placeOrder(
     oraclePrice: number;
     /** Rest on the book at this price instead of crossing immediately. */
     limitPrice?: number;
-  }
+  },
+  market: MarketRef = SOL_MARKET
 ) {
   const program = getProgram(wallet);
-  const { userAccount, userPosition, openOrders } = userPdas(wallet.publicKey);
-  await ensureOpenOrders(wallet);
+  const { userAccount, userPosition, openOrders } = userPdas(
+    wallet.publicKey,
+    market
+  );
+  await ensureOpenOrders(wallet, market);
 
   const { side, marginUsdc, leverage, oraclePrice } = opts;
   const isLimit = typeof opts.limitPrice === "number" && opts.limitPrice > 0;
@@ -384,7 +433,7 @@ export async function placeOrder(
 
   await program.methods
     .placePerpOrder(
-      PAIR,
+      market.pair,
       new BN(Math.round(limit * PRICE_SCALE)),
       new BN(Math.round(size * ONE)),
       { [side === "long" ? "bid" : "ask"]: {} } as any,
@@ -396,14 +445,14 @@ export async function placeOrder(
     .accounts({
       owner: wallet.publicKey,
       config: CONFIG,
-      quoteMint: QUOTE_MINT,
-      baseMint: BASE_MINT,
-      market: MARKET,
+      quoteMint: market.quoteMint,
+      baseMint: market.baseMint,
+      market: market.address,
       userAccount,
       userPosition,
       openOrdersAccount: openOrders,
-      requestQueue: REQUEST_QUEUE,
-      priceUpdate: FEED_ACCOUNT,
+      requestQueue: market.requestQueue,
+      priceUpdate: market.feedAccount,
       systemProgram: new PublicKey("11111111111111111111111111111111"),
     })
     .rpc();
@@ -414,34 +463,41 @@ export async function placeOrder(
   return { size, limit, clientOrderId, resting: isLimit };
 }
 
-export async function closePosition(wallet: WalletLike) {
+export async function closePosition(
+  wallet: WalletLike,
+  market: MarketRef = SOL_MARKET
+) {
   const program = getProgram(wallet);
-  const { userAccount, userPosition } = userPdas(wallet.publicKey);
+  const { userAccount, userPosition } = userPdas(wallet.publicKey, market);
   await program.methods
     .closePosition()
     .accounts({
       owner: wallet.publicKey,
       userAccount,
       userPosition,
-      market: MARKET,
-      baseMint: BASE_MINT,
+      market: market.address,
+      baseMint: market.baseMint,
       config: CONFIG,
-      quoteMint: QUOTE_MINT,
-      priceUpdate: FEED_ACCOUNT,
+      quoteMint: market.quoteMint,
+      priceUpdate: market.feedAccount,
     })
     .rpc();
 }
 
-export async function cancelOrders(wallet: WalletLike, clientOrderIds: number[]) {
+export async function cancelOrders(
+  wallet: WalletLike,
+  clientOrderIds: number[],
+  market: MarketRef = SOL_MARKET
+) {
   const program = getProgram(wallet);
-  const { userAccount, openOrders } = userPdas(wallet.publicKey);
+  const { userAccount, openOrders } = userPdas(wallet.publicKey, market);
   for (const id of clientOrderIds) {
     await program.methods
       .cancelOrder(new BN(id))
       .accounts({
         user: wallet.publicKey,
-        market: MARKET,
-        requestQueue: REQUEST_QUEUE,
+        market: market.address,
+        requestQueue: market.requestQueue,
         userGlobalAccount: userAccount,
         openOrdersAccount: openOrders,
       })

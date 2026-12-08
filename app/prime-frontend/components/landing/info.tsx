@@ -195,7 +195,7 @@ export function Verify() {
               Open the terminal
             </Link>
             <a
-              href="https://github.com/Jayant818/perpPrime"
+              href="https://github.com/Abhishekvenky010/perps"
               target="_blank"
               rel="noreferrer"
               className="pp-btn pp-btn-sm"

@@ -131,6 +131,23 @@ pub fn place_perp_order(
         OrderType::MarketOrder => mark,
     };
 
+    // Pre-market sandbox: one oracle step may not move further than the
+    // configured band. This pauses *new exposure* without touching the book;
+    // cancels and liquidations stay executable.
+    if risk::circuit_breaker_tripped(
+        market.last_oracle_price,
+        mark,
+        market.circuit_breaker_bps,
+    ) {
+        msg!(
+            "circuit breaker: mark {} vs last {} exceeds {} bps",
+            mark,
+            market.last_oracle_price,
+            market.circuit_breaker_bps
+        );
+        return Err(error!(ErrorCode::CircuitBreakerTripped));
+    }
+
     market.last_oracle_price = mark;
 
     // Initial-margin check: notional * initial_margin_rate (bps).
@@ -138,6 +155,20 @@ pub fn place_perp_order(
     let required_margin = risk::initial_requirement(notional, market.initial_margin_rate)?;
     require!(required_margin > 0, ErrorCode::InvalidOrderQuantity);
     require!(margin as i128 >= required_margin, ErrorCode::InvalidLeverage);
+
+    // Sandbox leverage cap, computed against the mark rather than the limit
+    // price so an aggressive limit cannot disguise real leverage.
+    let mark_notional = risk::notional(quantity as i64, mark)?;
+    let leverage_bps = (mark_notional as u128)
+        .checked_mul(risk::BPS_DENOMINATOR as u128)
+        .ok_or(error!(ErrorCode::MathError))?
+        .checked_div(margin as u128)
+        .ok_or(error!(ErrorCode::DivisonUnderFlow))?;
+    require!(
+        leverage_bps <= market.max_leverage_bps as u128,
+        ErrorCode::MaxLeverageExceeded
+    );
+
     require!(
         user_account.available_collateral >= margin,
         ErrorCode::InsufficientCollateral

@@ -29,12 +29,14 @@ const tone = (label: string | null) => {
 export function OrdersActivity({
   orders,
   activity,
+  pair = "SOL-PERP",
   busy,
   onCancel,
   className = "",
 }: {
   orders: OpenOrder[];
   activity: Activity[];
+  pair?: string;
   busy: boolean;
   onCancel: (clientOrderId: number) => void;
   className?: string;
@@ -100,10 +102,10 @@ export function OrdersActivity({
                   {o.side === "bid" ? "buy" : "sell"}
                 </span>
                 <span className="pp-mono text-white/80">
-                  ${fmt(o.limitPrice)}
+                  ${fmt(o.limitPrice, o.limitPrice >= 1 ? 3 : 6)}
                 </span>
                 <span className="pp-mono text-right text-white/55">
-                  {fmt(o.quantity, 3)} SOL
+                  {fmt(o.quantity, 3)} {pair.split("-")[0]}
                 </span>
                 <span className="pp-mono text-right text-white/35">
                   ${fmt(o.lockedMargin)} margin

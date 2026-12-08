@@ -8,6 +8,8 @@ const fmt = (n: number, d = 2) =>
     maximumFractionDigits: d,
   });
 
+const px = (n: number) => (n >= 1000 ? 1 : n >= 100 ? 2 : n >= 1 ? 3 : n >= 0.1 ? 4 : 6);
+
 const clock = (t: number) =>
   new Date(t).toLocaleTimeString("en-US", {
     hour: "2-digit",
@@ -77,7 +79,7 @@ export function PriceChart({
           >
             <div className="h-px flex-1 bg-white/[0.045]" />
             <span className="pp-mono ml-2 w-14 shrink-0 text-[9.5px] text-white/25">
-              {ready ? fmt(value) : "—"}
+              {ready ? fmt(value, px(value)) : "—"}
             </span>
           </div>
         ))}
@@ -139,7 +141,7 @@ export function PriceChart({
           style={{ top: `${lastFrac}%`, background: stroke, color: "#04150b" }}
         >
           <span className="pp-mono text-[10px] font-semibold">
-            {fmt(last.p)}
+            {fmt(last.p, px(last.p))}
           </span>
         </div>
       )}

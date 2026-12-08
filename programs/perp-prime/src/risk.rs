@@ -67,6 +67,22 @@ pub fn initial_requirement(notional: i128, initial_bps: u64) -> Result<i128> {
         .ok_or(error!(ErrorCode::DivisonUnderFlow))
 }
 
+/// Absolute move between two marks, in basis points of the reference.
+/// Returns 0 when there is no reference yet (first observation).
+pub fn deviation_bps(reference: u64, mark: u64) -> u64 {
+    if reference == 0 {
+        return 0;
+    }
+    let diff = reference.abs_diff(mark) as u128;
+    ((diff * BPS_DENOMINATOR as u128) / reference as u128) as u64
+}
+
+/// Sandbox circuit breaker: true when the next mark is too far from the last
+/// accepted observation. `limit_bps == 0` disables the breaker.
+pub fn circuit_breaker_tripped(reference: u64, mark: u64, limit_bps: u64) -> bool {
+    limit_bps > 0 && deviation_bps(reference, mark) > limit_bps
+}
+
 /// Liquidation penalty in quote units, paid from the trader to the insurance fund.
 pub fn liquidation_fee(notional: i128, fee_bps: u64) -> Result<i128> {
     notional
@@ -128,5 +144,32 @@ mod tests {
         // price down to $142.40 -> pnl -$76 -> equity $24 < $75 -> liquidatable
         assert!(is_liquidatable(100_000_000, qty, entry, 142_400_000_000, 500).unwrap());
         let _ = P;
+    }
+
+    #[test]
+    fn circuit_breaker_measures_step_deviation() {
+        let reference = 100_000_000_000u64; // $100
+        // +10% is exactly at a 1000 bps limit: allowed.
+        assert_eq!(deviation_bps(reference, 110_000_000_000), 1_000);
+        assert!(!circuit_breaker_tripped(
+            reference,
+            110_000_000_000,
+            1_000
+        ));
+        // +10.01% trips.
+        assert!(circuit_breaker_tripped(
+            reference,
+            110_010_000_000,
+            1_000
+        ));
+        // Downside counts too.
+        assert!(circuit_breaker_tripped(
+            reference,
+            89_000_000_000,
+            1_000
+        ));
+        // First observation and disabled breakers never trip.
+        assert!(!circuit_breaker_tripped(0, 42, 1_000));
+        assert!(!circuit_breaker_tripped(reference, 1, 0));
     }
 }

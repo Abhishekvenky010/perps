@@ -23,17 +23,33 @@ export function SiteNav() {
           <a href="#mechanism" className="transition-colors hover:text-white">
             Mechanism
           </a>
+          <a href="#safety" className="transition-colors hover:text-white">
+            Safety
+          </a>
           <a href="#verify" className="transition-colors hover:text-white">
             Verify
           </a>
           <a href="#faq" className="transition-colors hover:text-white">
             FAQ
           </a>
+          <Link
+            href="/markets"
+            className="transition-colors hover:text-white"
+          >
+            Markets
+          </Link>
+          <Link
+            href="/control"
+            className="flex items-center gap-1.5 transition-colors hover:text-white"
+          >
+            Control room
+            <span className="h-1 w-1 rounded-full bg-[#22f26c]" />
+          </Link>
         </nav>
 
         <div className="flex items-center gap-2.5">
           <a
-            href="https://github.com/Jayant818/perpPrime"
+            href="https://github.com/Abhishekvenky010/perps"
             target="_blank"
             rel="noreferrer"
             className="hidden text-[13px] text-white/50 transition-colors hover:text-white sm:block"

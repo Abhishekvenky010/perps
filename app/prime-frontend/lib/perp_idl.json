@@ -971,6 +971,14 @@
         {
           "name": "quote_lot_size",
           "type": "u64"
+        },
+        {
+          "name": "max_leverage_bps",
+          "type": "u64"
+        },
+        {
+          "name": "circuit_breaker_bps",
+          "type": "u64"
         }
       ]
     },
@@ -2373,6 +2381,20 @@
           {
             "name": "request_queue_bump",
             "type": "u8"
+          },
+          {
+            "name": "max_leverage_bps",
+            "type": "u64",
+            "docs": [
+              "Pre-market sandbox: maximum leverage scaled by 10_000. 20_000 == 2x."
+            ]
+          },
+          {
+            "name": "circuit_breaker_bps",
+            "type": "u64",
+            "docs": [
+              "Pre-market sandbox: reject new exposure on a larger single-step move. 0 disables."
+            ]
           }
         ]
       }

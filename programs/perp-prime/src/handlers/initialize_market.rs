@@ -121,6 +121,8 @@ pub fn initialize_market(
     quote_mint: Pubkey,
     base_lot_size: u64,
     quote_lot_size: u64,
+    max_leverage_bps: u64,
+    circuit_breaker_bps: u64,
 ) -> Result<()> {
     // Margin rates are stored in basis points (500 == 5%).
     require!(
@@ -129,6 +131,9 @@ pub fn initialize_market(
             && maintainence_margin < initial_margin_rate,
         ErrorCode::InvalidMarginConfig
     );
+    // Sandbox parameters. A market may never advertise less than 1x, and a
+    // zero circuit breaker means "disabled" (major markets).
+    require!(max_leverage_bps >= 10_000, ErrorCode::InvalidMarginConfig);
 
     let mut bids_slab = ctx.accounts.bids.try_borrow_mut_data()?;
     let mut asks_slab = ctx.accounts.asks.try_borrow_mut_data()?;
@@ -177,6 +182,8 @@ pub fn initialize_market(
     market.event_queue_bump = ctx.bumps.event_queue;
     market.request_queue_bump = ctx.bumps.request_queue;
     market.market_bump = ctx.bumps.market;
+    market.max_leverage_bps = max_leverage_bps;
+    market.circuit_breaker_bps = circuit_breaker_bps;
 
     Ok(())
 }

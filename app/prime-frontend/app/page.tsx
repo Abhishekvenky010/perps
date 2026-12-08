@@ -10,6 +10,8 @@ import {
 } from "@/components/landing/info";
 import { SiteFooter } from "@/components/landing/site-footer";
 import { SiteNav } from "@/components/landing/site-nav";
+import { ControlTeaser } from "@/components/landing/control-teaser";
+import { Safety } from "@/components/landing/safety";
 
 export default function Page() {
   return (
@@ -20,6 +22,8 @@ export default function Page() {
         <Ticker />
         <Instructions />
         <Primitives />
+        <Safety />
+        <ControlTeaser />
         <Verify />
         <Steps />
         <Faq />

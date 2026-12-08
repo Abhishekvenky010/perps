@@ -1,0 +1,221 @@
+"use client";
+
+/**
+ * Market registry.
+ *
+ * Markets are discovered from the program itself (`program.account.market.all`)
+ * rather than a hard-coded list, so anything listed through `initialize_market`
+ * shows up in the terminal and the Studio without a redeploy. Only the oracle
+ * account is derived locally: Pyth's push-oracle PDA for a feed id.
+ */
+
+import { PublicKey } from "@solana/web3.js";
+import devnet from "./devnet.json";
+import { connection, getProgram, PROGRAM_ID, type MarketRef } from "./perp";
+
+export const PYTH_PUSH_PROGRAM = new PublicKey(
+  "pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT"
+);
+
+/** Pyth push-oracle feed account: seeds = [u16 shard, 32-byte feed id]. */
+export function priceFeedPda(feedId: string, shard = 0): PublicKey {
+  const shardBuf = Buffer.alloc(2);
+  shardBuf.writeUInt16LE(shard, 0);
+  return PublicKey.findProgramAddressSync(
+    [shardBuf, Buffer.from(feedId, "hex")],
+    PYTH_PUSH_PROGRAM
+  )[0];
+}
+
+export type MarketMeta = {
+  address: string;
+  pair: string;
+  baseMint: string;
+  quoteMint: string;
+  requestQueue: string;
+  eventQueue: string;
+  bids: string;
+  asks: string;
+  feedId: string;
+  feedAccount: string;
+  initialBps: number;
+  maintenanceBps: number;
+  /** Sandbox leverage cap, scaled by 10_000 (20_000 == 2x). */
+  maxLeverageBps: number;
+  /** Circuit-breaker band in bps (0 disables). */
+  circuitBreakerBps: number;
+  lastPrice: number;
+  lastOraclePrice: number;
+  sequence: number;
+};
+
+export type FeedInfo = {
+  id: string;
+  symbol: string;
+  name: string;
+  blurb: string;
+  /** Notional cap the Studio advertises for this market, in USDC. */
+  capacity: number;
+};
+
+/**
+ * Feeds this deployment's Pyth entitlement can verify. A listed market whose
+ * feed is not pushed yet simply has no mark price until a keeper pushes it.
+ */
+export const FEED_CATALOG: FeedInfo[] = [
+  {
+    id: "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+    symbol: "SOL",
+    name: "Solana",
+    blurb: "The benchmark market. Deepest book, tightest spread.",
+    capacity: 2_000_000,
+  },
+  {
+    id: "0bbf28e9a841a1cc788f6a361b17ca072d0ea3098a1e5df1c3922d06719579ff",
+    symbol: "PYTH",
+    name: "Pyth Network",
+    blurb: "Long-tail listing: the oracle's own token, live on devnet.",
+    capacity: 250_000,
+  },
+  {
+    id: "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+    symbol: "BTC",
+    name: "Bitcoin",
+    blurb: "Blue-chip feed. One command to list, no governance vote.",
+    capacity: 1_000_000,
+  },
+  {
+    id: "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
+    symbol: "ETH",
+    name: "Ether",
+    blurb: "Same engine, different feed id, independent risk.",
+    capacity: 1_000_000,
+  },
+  {
+    id: "c9d8b075a5c69303365ae23633d4e085199bf5c520a3b90fed1322a0342ffc33",
+    symbol: "WBTC",
+    name: "Wrapped BTC",
+    blurb: "A second BTC feed, its own market and its own insurance.",
+    capacity: 500_000,
+  },
+];
+
+export function feedSymbol(feedId: string) {
+  return (
+    FEED_CATALOG.find((f) => f.id.toLowerCase() === feedId.toLowerCase())
+      ?.symbol ?? `${feedId.slice(0, 4)}…`
+  );
+}
+
+export function feedCapacity(feedId: string) {
+  return (
+    FEED_CATALOG.find((f) => f.id.toLowerCase() === feedId.toLowerCase())
+      ?.capacity ?? 100_000
+  );
+}
+
+export const CANONICAL_MARKET = devnet.market;
+
+/**
+ * Allocated size of a Market account on the current layout (8-byte
+ * discriminator + 409-byte struct). Legacy 401-byte accounts from before the
+ * sandbox fields are filtered out rather than failing the whole decode.
+ */
+export const MARKET_ACCOUNT_SIZE = 417;
+
+function metaFromAccount(publicKey: PublicKey, a: any): MarketMeta {
+  const feedId = Buffer.from((a.oraclePriceFeed as PublicKey).toBytes()).toString(
+    "hex"
+  );
+  return {
+    address: publicKey.toBase58(),
+    pair: a.pair as string,
+    baseMint: (a.baseMint as PublicKey).toBase58(),
+    quoteMint: (a.quoteMint as PublicKey).toBase58(),
+    requestQueue: (a.requestQueue as PublicKey).toBase58(),
+    eventQueue: (a.eventQueue as PublicKey).toBase58(),
+    bids: (a.bids as PublicKey).toBase58(),
+    asks: (a.asks as PublicKey).toBase58(),
+    feedId,
+    feedAccount: priceFeedPda(feedId).toBase58(),
+    initialBps: Number(a.initialMarginRate),
+    maintenanceBps: Number(a.maintainenceMargin),
+    maxLeverageBps: Number(a.maxLeverageBps),
+    circuitBreakerBps: Number(a.circuitBreakerBps),
+    lastPrice: Number(a.lastPrice) / 1e9,
+    lastOraclePrice: Number(a.lastOraclePrice) / 1e9,
+    sequence: Number(a.sequence),
+  };
+}
+
+/**
+ * All markets the program owns, de-duplicated by pair. Earlier devnet
+ * deployments left a stale SOL-PERP behind; the canonical one (the market in
+ * `devnet.json`) always wins.
+ */
+export async function fetchMarkets(): Promise<MarketMeta[]> {
+  const program = getProgram();
+  const all = (await program.account.market.all([
+    { dataSize: MARKET_ACCOUNT_SIZE },
+  ])) as any[];
+  const byPair = new Map<string, MarketMeta>();
+  for (const { publicKey, account } of all) {
+    const meta = metaFromAccount(publicKey, account);
+    const existing = byPair.get(meta.pair);
+    if (!existing) {
+      byPair.set(meta.pair, meta);
+      continue;
+    }
+    if (meta.address === CANONICAL_MARKET) byPair.set(meta.pair, meta);
+  }
+  return [...byPair.values()].sort((a, b) =>
+    a.pair === "SOL-PERP" ? -1 : b.pair === "SOL-PERP" ? 1 : a.pair.localeCompare(b.pair)
+  );
+}
+
+export async function fetchMarket(address: string): Promise<MarketMeta | null> {
+  const program = getProgram();
+  const info = await connection.getAccountInfo(new PublicKey(address));
+  if (!info) return null;
+  const account = program.coder.accounts.decode("market", info.data);
+  return metaFromAccount(new PublicKey(address), account);
+}
+
+/** Narrow a discovered market to the addresses the Anchor client needs. */
+export function toMarketRef(m: MarketMeta): MarketRef {
+  return {
+    address: new PublicKey(m.address),
+    pair: m.pair,
+    baseMint: new PublicKey(m.baseMint),
+    quoteMint: new PublicKey(m.quoteMint),
+    requestQueue: new PublicKey(m.requestQueue),
+    eventQueue: new PublicKey(m.eventQueue),
+    bids: new PublicKey(m.bids),
+    asks: new PublicKey(m.asks),
+    feedAccount: new PublicKey(m.feedAccount),
+  };
+}
+
+export function marketExplorer(address: string) {
+  return `https://explorer.solana.com/address/${address}?cluster=devnet`;
+}
+
+export function programExplorer() {
+  return `https://explorer.solana.com/address/${PROGRAM_ID.toBase58()}?cluster=devnet`;
+}
+
+export function priceDecimals(n: number) {
+  if (!Number.isFinite(n) || n <= 0) return 2;
+  if (n >= 1000) return 1;
+  if (n >= 100) return 2;
+  if (n >= 1) return 3;
+  if (n >= 0.1) return 4;
+  return 6;
+}
+
+export function fmtPrice(n: number, d = priceDecimals(n)) {
+  return n.toLocaleString("en-US", {
+    minimumFractionDigits: d,
+    maximumFractionDigits: d,
+  });
+}

@@ -4,13 +4,14 @@
 // backfill.
 export type Tick = { t: number; p: number };
 
-const KEY = "pp:sol-history:v1";
 const MAX = 240;
 const TTL = 6 * 60 * 60 * 1000;
 
-export function loadTicks(): Tick[] {
+const keyFor = (slug: string) => `pp:ticks:v2:${slug.toLowerCase()}`;
+
+export function loadTicks(slug = "sol-perp"): Tick[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(keyFor(slug));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -29,16 +30,20 @@ export function loadTicks(): Tick[] {
   }
 }
 
-export function saveTicks(ticks: Tick[]) {
+export function saveTicks(slug: string, ticks: Tick[]) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(ticks));
+    localStorage.setItem(keyFor(slug), JSON.stringify(ticks));
   } catch {
     /* storage disabled or full — the chart still works in memory */
   }
 }
 
-export function appendTick(ticks: Tick[], price: number): Tick[] {
+export function appendTick(
+  slug: string,
+  ticks: Tick[],
+  price: number
+): Tick[] {
   const next = [...ticks, { t: Date.now(), p: price }].slice(-MAX);
-  saveTicks(next);
+  saveTicks(slug, next);
   return next;
 }
