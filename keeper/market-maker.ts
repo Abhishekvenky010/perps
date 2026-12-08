@@ -7,10 +7,16 @@
  *
  *   RPC_URL=https://api.devnet.solana.com npx tsx keeper/market-maker.ts
  *
+ * Quote any listed market by pointing at its address book:
+ *
+ *   MARKET_FILE=keys/market-pyth-perp.json npx tsx keeper/market-maker.ts
+ *
  * Env:
- *   SIZE_SOL   base size per side (default 3)
- *   LEVERAGE   margin leverage (default 5)
- *   SPREAD_BPS half-spread (default 15)
+ *   MARKET_FILE address book from launch-market (default: devnet SOL-PERP)
+ *   MM_KEY      maker keypair file (default keys/devnet-mm.json)
+ *   SIZE        base size per side (default 3); SIZE_SOL also accepted
+ *   LEVERAGE    margin leverage, clamped by the market's sandbox cap (default 5)
+ *   SPREAD_BPS  half-spread (default 15)
  */
 import { setDefaultResultOrder } from "node:dns";
 setDefaultResultOrder("ipv4first");
@@ -18,22 +24,30 @@ setDefaultResultOrder("ipv4first");
 import { readFileSync } from "node:fs";
 import { Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import { getOrCreateAssociatedTokenAccount, mintTo } from "@solana/spl-token";
+import { getPriceFeedAccountForProgram } from "@pythnetwork/pyth-solana-receiver";
 import { anchor, fetchPythPrice, loadEnv, loadOrCreateKeypair, pda, TOKEN_PROGRAM_ID } from "../tests/lib";
 
 const devnet = JSON.parse(
   readFileSync(new URL("../app/prime-frontend/lib/devnet.json", import.meta.url), "utf8")
 );
+const meta = process.env.MARKET_FILE
+  ? JSON.parse(readFileSync(process.env.MARKET_FILE, "utf8"))
+  : devnet;
 
-const MARKET = new PublicKey(devnet.market);
-const CONFIG = new PublicKey(devnet.config);
+const MARKET = new PublicKey(meta.market);
+const CONFIG = new PublicKey(meta.config ?? devnet.config);
 const VAULT = new PublicKey(devnet.vault);
-const BASE_MINT = new PublicKey(devnet.baseMint);
-const QUOTE_MINT = new PublicKey(devnet.quoteMint);
-const REQUEST_QUEUE = new PublicKey(devnet.requestQueue);
-const FEED = new PublicKey(devnet.feedAccount);
+const BASE_MINT = new PublicKey(meta.baseMint);
+const QUOTE_MINT = new PublicKey(meta.quoteMint ?? devnet.quoteMint);
+const REQUEST_QUEUE = new PublicKey(meta.requestQueue ?? devnet.requestQueue);
+const FEED = meta.feedAccount
+  ? new PublicKey(meta.feedAccount)
+  : getPriceFeedAccountForProgram(0, Buffer.from(meta.feedId, "hex"));
+const PAIR = meta.pair ?? "SOL-PERP";
+const BASE_SYMBOL = PAIR.split("-")[0];
 
-const SIZE = Number(process.env.SIZE_SOL ?? 3) * 1_000_000;
-const LEVERAGE = Number(process.env.LEVERAGE ?? 5);
+const SIZE = Number(process.env.SIZE ?? process.env.SIZE_SOL ?? 3) * 1_000_000;
+const LEVERAGE_ENV = Number(process.env.LEVERAGE ?? 5);
 const SPREAD_BPS = Number(process.env.SPREAD_BPS ?? 15);
 const ONE = 1_000_000;
 const PRICE_SCALE = 1_000_000_000;
@@ -82,6 +96,12 @@ function decodeOrders(data: Buffer): Resting[] {
 async function main() {
   const env = loadEnv();
   const { connection, payer, program } = env;
+  const marketAccount: any = await program.account.market.fetch(MARKET);
+  // Respect the market's sandbox cap: a 2x market rejects 5x quotes outright.
+  const LEVERAGE = Math.min(
+    LEVERAGE_ENV,
+    Number(marketAccount.maxLeverageBps) / 10_000
+  );
   const mm = loadOrCreateKeypair(
     process.env.MM_KEY ?? "keys/devnet-mm.json"
   );
@@ -153,7 +173,7 @@ async function main() {
   console.log("maker  :", mm.publicKey.toBase58());
   console.log("orders :", openOrders.toBase58());
   console.log(
-    `quoting ${(SIZE / ONE).toFixed(0)} SOL/side @ ${LEVERAGE}x, ±${SPREAD_BPS}bps`
+    `quoting ${(SIZE / ONE).toFixed(2)} ${BASE_SYMBOL}/side @ ${LEVERAGE}x, ±${SPREAD_BPS}bps`
   );
 
   const tick = async () => {
@@ -218,10 +238,14 @@ async function main() {
       // round to whole dollars.
       const scaled = px.price * PRICE_SCALE * factor;
       const limit = side === "bid" ? Math.floor(scaled) : Math.ceil(scaled);
-      const margin = Math.ceil((size * px.price) / LEVERAGE);
+      // `size` is 1e6 base units and the implied notional is 1e6 dollars, so
+      // this is already USDC base units. Price the ask off its own (higher)
+      // limit and keep 2% headroom or the risk check rejects the short.
+      const notional6 = (size * limit) / PRICE_SCALE;
+      const margin = Math.max(1, Math.ceil((notional6 / LEVERAGE) * 1.02));
       await program.methods
         .placePerpOrder(
-          "SOL-PERP",
+          PAIR,
           new anchor.BN(limit),
           new anchor.BN(Math.round(size)),
           { [side]: {} } as any,

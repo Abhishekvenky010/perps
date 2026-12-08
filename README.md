@@ -118,6 +118,43 @@ program ships a bounded-risk mode instead of an AMM:
 `scripts/launch-market.ts` lists a new market from any Pyth feed with no admin
 key, defaulting to the sandbox profile (2x cap, 10% breaker).
 
+### Listing a mint created in the Token Studio
+
+`/create` makes a normal SPL mint with your wallet as authority and does not
+persist the mint keypair, so list it by public key instead:
+
+```bash
+PAIR=MYCOIN-PERP \
+BASE_MINT=<mint from /create> \
+FEED_ID=<Pyth feed id for that asset> \
+MAX_LEV_BPS=20000 BREAKER_BPS=1000 \
+npx tsx scripts/launch-market.ts
+```
+
+The mint is only the market's identity; perps are cash-settled in USDC and need
+no base-token supply or keypair. The hard requirement is the feed: the program
+checks the posted Pyth price's feed id against `Market.oracle_price_feed`, so an
+asset without a Pyth feed (most fresh memecoins) cannot be listed honestly.
+
+### Providing liquidity
+
+perpPrime is a central limit order book, not an AMM: liquidity = resting maker
+orders collateralised in USDC.
+
+```bash
+# one-shot: two-sided ladder + a taker fill (uses keys/devnet-mm2.json)
+MARKET_FILE=keys/market-pyth-perp.json npx tsx scripts/seed-market.ts
+
+# continuous: refund/cancel/requote around the live Pyth mark
+MARKET_FILE=keys/market-pyth-perp.json SIZE=1 SPREAD_BPS=25 \
+  npx tsx keeper/market-maker.ts
+```
+
+`MARKET_FILE` is the address book written by `launch-market.ts` (omit it for
+SOL-PERP). The maker deposits test USDC, creates its open-orders account, quotes
+three levels per side, then cancels drifted quotes through the request queue.
+Keep `keeper/cranker.ts` running so queued maker orders are matched and filled.
+
 ### Units
 
 | Quantity | Scale |

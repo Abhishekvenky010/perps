@@ -11,6 +11,8 @@
  *   PAIR          market label (default PYTH-PERP)
  *   FEED_ID       Pyth feed id (default PYTH/USD)
  *   BASE_KEY      keypair file for the synthetic base mint
+ *   BASE_MINT     existing base mint pubkey (e.g. one made in /create);
+ *                 takes precedence over BASE_KEY and does not need a keypair
  *   INITIAL_BPS   initial margin, bps (default 5000 = 2x sandbox)
  *   MAINT_BPS     maintenance margin, bps (default 500 = 5%)
  *   MAX_LEV_BPS   sandbox leverage cap (default 20000 = 2x)
@@ -40,6 +42,7 @@ const MAX_LEV_BPS = BigInt(process.env.MAX_LEV_BPS ?? "20000");
 const BREAKER_BPS = BigInt(process.env.BREAKER_BPS ?? "1000");
 const slug = PAIR.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const BASE_KEY = process.env.BASE_KEY ?? `keys/devnet-${slug}-base.json`;
+const BASE_MINT = process.env.BASE_MINT;
 
 async function main() {
   const env = loadEnv();
@@ -49,10 +52,15 @@ async function main() {
   const cfg = await program.account.globalConfig.fetch(config);
   const quoteMint = cfg.vaultMint as PublicKey;
 
-  const baseKp = loadOrCreateKeypair(BASE_KEY);
-  const baseMint = (await exists(env, baseKp.publicKey))
-    ? baseKp.publicKey
-    : await createMint6(env, payer.publicKey, baseKp);
+  const baseKp = BASE_MINT ? null : loadOrCreateKeypair(BASE_KEY);
+  const baseMint = BASE_MINT
+    ? new PublicKey(BASE_MINT)
+    : (await exists(env, baseKp!.publicKey))
+      ? baseKp!.publicKey
+      : await createMint6(env, payer.publicKey, baseKp!);
+  if (!(await connection.getAccountInfo(baseMint))) {
+    throw new Error(`base mint ${baseMint.toBase58()} does not exist`);
+  }
 
   const market = pda.market(baseMint, quoteMint);
   const ctx = {
