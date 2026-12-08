@@ -415,6 +415,12 @@ export default function Terminal() {
           >
             Market Studio →
           </Link>
+          <Link
+            href="/create"
+            className="rounded-full border border-[#ffb347]/25 bg-[#ffb347]/[0.06] px-2.5 py-1 text-[10.5px] text-[#ffc77a] transition-colors hover:bg-[#ffb347]/10"
+          >
+            Create token
+          </Link>
         </div>
 
         {/* pipeline strip */}

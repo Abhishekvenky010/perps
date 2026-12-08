@@ -31,6 +31,16 @@ export function SiteFooter() {
                 </Link>
               </li>
               <li>
+                <Link href="/markets" className="hover:text-white">
+                  Market studio
+                </Link>
+              </li>
+              <li>
+                <Link href="/create" className="hover:text-white">
+                  Token studio
+                </Link>
+              </li>
+              <li>
                 <Link href="/control" className="hover:text-white">
                   Control room
                 </Link>

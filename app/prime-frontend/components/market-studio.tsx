@@ -253,6 +253,12 @@ export default function MarketStudio() {
           </div>
           <div className="flex items-center gap-2">
             <Link
+              href="/create"
+              className="rounded-full border border-[#ffb347]/25 bg-[#ffb347]/[0.06] px-3 py-1.5 text-[11px] text-[#ffc77a] transition-colors hover:bg-[#ffb347]/10"
+            >
+              Create token
+            </Link>
+            <Link
               href="/control"
               className="rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 text-[11px] text-white/55 transition-colors hover:text-white"
             >
