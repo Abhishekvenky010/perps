@@ -1,0 +1,18 @@
+# Makes app/prime-frontend buildable standalone (e.g. Vercel Root Directory
+# set to this folder): the repo-root workspace file carries the same override
+# for local development.
+overrides:
+  "@solana/web3.js@1.77.4": "1.98.4"
+packages:
+  - "."
+onlyBuiltDependencies:
+  - "@stellar/stellar-sdk"
+  - bigint-buffer
+  - blake-hash
+  - bufferutil
+  - protobufjs
+  - sharp
+  - tiny-secp256k1
+  - usb
+  - utf-8-validate
+strictDepBuilds: false

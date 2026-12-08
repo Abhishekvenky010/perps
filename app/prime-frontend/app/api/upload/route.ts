@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import os from "node:os";
 import { randomBytes } from "node:crypto";
 
 export const runtime = "nodejs";
@@ -17,6 +18,12 @@ export const dynamic = "force-dynamic";
  */
 
 const MAX_BYTES = 300_000;
+// Serverless hosts (Vercel) have a read-only FS except /tmp; local dev
+// stores under ./.uploads so files persist across requests.
+const uploadDir = () =>
+  process.env.VERCEL
+    ? path.join(os.tmpdir(), "paradoxical-uploads")
+    : path.join(process.cwd(), ".uploads");
 const TYPES: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -71,7 +78,7 @@ export async function POST(req: Request) {
     const name = `${randomBytes(9).toString("hex")}.${TYPES[m[1]]}`;
     // Served back by app/uploads/[file]/route.ts (public/ additions after
     // build are not served by `next start`).
-    const dir = path.join(process.cwd(), ".uploads");
+    const dir = uploadDir();
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, name), bytes);
 

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import os from "node:os";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,9 @@ const TYPES: Record<string, string> = {
   jpg: "image/jpeg",
   webp: "image/webp",
 };
-const UPLOAD_DIR = path.join(process.cwd(), ".uploads");
+const UPLOAD_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), "paradoxical-uploads")
+  : path.join(process.cwd(), ".uploads");
 
 export async function GET(
   _req: Request,
