@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { WalletButton } from "./wallet-button";
 import { AccountPanel, type Snapshot } from "./account-panel";
 import { OrderBook } from "./order-book";
 import { OrdersActivity } from "./orders-activity";
@@ -406,7 +406,7 @@ export default function Terminal() {
             >
               Control room
             </Link>
-            <WalletMultiButton />
+            <WalletButton />
           </div>
         </header>
 

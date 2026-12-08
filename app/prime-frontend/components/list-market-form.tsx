@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { WalletButton } from "./wallet-button";
 import { FEED_CATALOG } from "@/lib/markets";
 import { listMarket } from "@/lib/launch";
 
@@ -406,7 +406,7 @@ export default function ListMarketForm({
             {busy ? status ?? "Working…" : `List ${pair || "market"}`}
           </button>
         ) : (
-          <WalletMultiButton className="!h-10 !rounded-xl !bg-[#22f26c] !px-5 !text-[12px] !font-semibold !text-black" />
+          <WalletButton className="!h-10 !rounded-xl !bg-[#22f26c] !px-5 !text-[12px] !font-semibold !text-black" />
         )}
         {!useExistingMint && (
           <span className="text-[10.5px] text-white/30">

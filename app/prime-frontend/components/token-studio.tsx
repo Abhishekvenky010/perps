@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { ImagePlus, Loader2 } from "lucide-react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { WalletButton } from "./wallet-button";
 import { Transaction } from "@solana/web3.js";
 import {
   URI_MAX,
@@ -284,7 +284,7 @@ export default function TokenStudio() {
             >
               Terminal
             </Link>
-            <WalletMultiButton className="!h-8 !rounded-full !bg-[#22f26c] !px-3 !text-[11px] !font-semibold !text-black" />
+            <WalletButton className="!h-8 !rounded-full !bg-[#22f26c] !px-3 !text-[11px] !font-semibold !text-black" />
           </div>
         </header>
 
@@ -477,7 +477,7 @@ export default function TokenStudio() {
                   {busy ? status ?? "Working…" : "Create token"}
                 </button>
               ) : (
-                <WalletMultiButton className="!h-11 !rounded-xl !bg-[#22f26c] !px-5 !text-[12.5px] !font-semibold !text-black" />
+                <WalletButton className="!h-11 !rounded-xl !bg-[#22f26c] !px-5 !text-[12.5px] !font-semibold !text-black" />
               )}
               <button
                 onClick={onFaucet}

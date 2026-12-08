@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { WalletButton } from "./wallet-button";
 import {
   cancelAllOrders,
   deposit,
@@ -263,7 +263,7 @@ export default function LiquidityPanel() {
             >
               Terminal
             </Link>
-            <WalletMultiButton className="!h-8 !rounded-full !bg-[#22f26c] !px-3 !text-[11px] !font-semibold !text-black" />
+            <WalletButton className="!h-8 !rounded-full !bg-[#22f26c] !px-3 !text-[11px] !font-semibold !text-black" />
           </div>
         </header>
 
@@ -442,7 +442,7 @@ export default function LiquidityPanel() {
                   </button>
                 </>
               ) : (
-                <WalletMultiButton className="!h-10 !rounded-xl !bg-[#22f26c] !px-5 !text-[12px] !font-semibold !text-black" />
+                <WalletButton className="!h-10 !rounded-xl !bg-[#22f26c] !px-5 !text-[12px] !font-semibold !text-black" />
               )}
               {needed > available && connected && (
                 <span className="text-[10.5px] text-[#ffb347]">

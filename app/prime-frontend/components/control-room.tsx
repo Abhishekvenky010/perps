@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { WalletButton } from "./wallet-button";
 import {
   fetchActivity,
   type Activity,
@@ -205,7 +205,7 @@ export default function ControlRoom() {
             >
               GitHub
             </a>
-            <WalletMultiButton />
+            <WalletButton />
           </div>
         </header>
 
