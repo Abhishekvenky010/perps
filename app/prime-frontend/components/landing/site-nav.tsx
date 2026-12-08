@@ -9,7 +9,7 @@ export function SiteNav() {
             P
           </span>
           <span className="text-[15px] font-semibold tracking-tight">
-            perpPrime
+            Paradoxical
           </span>
           <span className="ml-1 hidden rounded-full border border-white/10 px-2 py-0.5 text-[10px] uppercase tracking-[0.14em] text-white/40 sm:block">
             devnet

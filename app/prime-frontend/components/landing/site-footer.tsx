@@ -11,12 +11,13 @@ export function SiteFooter() {
                 P
               </span>
               <span className="text-[15px] font-semibold tracking-tight">
-                perpPrime
+                Paradoxical
               </span>
             </div>
             <p className="mt-4 max-w-xs text-[12.5px] leading-relaxed text-white/40">
-              A Phoenix-style perpetual futures exchange on Solana. On-chain
-              order queue, permissionless matching, Pyth-priced settlement.
+              Paradoxical — order books for the long tail. A Phoenix-style
+              perpetual futures exchange on Solana: Pyth-priced majors,
+              order-book priced new tokens, no AMM.
             </p>
           </div>
 
@@ -113,7 +114,7 @@ export function SiteFooter() {
             is investment advice.
           </span>
           <span className="pp-mono shrink-0">
-            built on Solana · priced by Pyth
+            built on Solana · priced by Pyth or the book
           </span>
         </div>
       </div>

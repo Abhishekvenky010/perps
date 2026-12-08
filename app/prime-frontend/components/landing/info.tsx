@@ -5,7 +5,7 @@ const instructions = [
   {
     name: "place_perp_order",
     tag: "signed by trader",
-    body: "Reads the Pyth mark, checks freshness and confidence, locks isolated margin and appends a request to the on-chain queue.",
+    body: "Validates the mark — Pyth freshness/confidence on oracle markets, the last trade on book-priced ones — locks isolated margin and appends a request to the on-chain queue.",
   },
   {
     name: "process_request",
@@ -20,34 +20,39 @@ const instructions = [
   {
     name: "close_position",
     tag: "signed by trader",
-    body: "Marks the position to the current Pyth price, realises PnL and returns collateral to the trader's available balance.",
+    body: "Marks the position to the current mark (Pyth, or the last traded price on book markets), realises PnL and returns collateral to the trader's available balance.",
   },
 ];
 
 const primitives = [
   {
-    label: "Oracle",
-    title: "Pyth, verified in-program",
-    body: "The program will not accept a price it cannot verify. It checks the account owner, the feed id stored on the market, a 60-second maximum age and a 100 bps confidence band.",
-    points: ["push-oracle PDA", "60s staleness bound", "≤100 bps confidence"],
+    label: "Pricing",
+    title: "Pyth where it exists, the book where it doesn't",
+    body: "Majors settle on Pyth, verified in-program: account owner, stored feed id, 60-second maximum age, 100 bps confidence band. A token with no feed lists order-book priced instead — the creator seeds both sides and the first cross becomes the official last-trade mark. No AMM anywhere.",
+    points: ["push-oracle PDA for majors", "creator-seeded quotes for new tokens", "last trade = mark, enforced on-chain"],
   },
   {
     label: "Risk",
     title: "Isolated margin, shared vault",
     body: "Each position carries its own collateral, so one trader's loss cannot touch another's margin. PnL moves between collateral accounts at settlement, never between balances the program does not own.",
-    points: ["10x max leverage", "5% maintenance", "per-position margin"],
+    points: ["10x majors · 2x sandbox cap", "5% maintenance", "per-position margin"],
   },
   {
     label: "Liquidation",
     title: "Open to anyone, paid to the caller",
-    body: "When equity drops below maintenance, any wallet can liquidate. The penalty is 0.5% of notional and half of it goes to the keeper that sent the transaction.",
-    points: ["0.50% fee", "50% keeper bounty", "insurance fund backstop"],
+    body: "When equity drops below maintenance, any wallet can liquidate — at the Pyth mark, or at the last traded price on book-priced markets. The penalty is 0.5% of notional; half goes to the keeper, and the insurance fund pays the bounty even when a position is underwater.",
+    points: ["0.50% fee", "50% keeper bounty", "insurance-funded bounties"],
   },
 ];
 
 const links = [
   ["Program", marketMeta.programId, explorerUrl.program],
-  ["SOL-PERP market", marketMeta.market, explorerUrl.market],
+  ["SOL-PERP market (Pyth, 10x)", marketMeta.market, explorerUrl.market],
+  [
+    "APP-PERP market (book-priced, 2x)",
+    "7o4Qw9aVWptCFsFNrN2AXVHK9osGLAS3tL13E8mURHMM",
+    "https://explorer.solana.com/address/7o4Qw9aVWptCFsFNrN2AXVHK9osGLAS3tL13E8mURHMM?cluster=devnet",
+  ],
   ["Protocol vault", marketMeta.vault, explorerUrl.vault],
   ["Pyth price account", marketMeta.feedAccount, explorerUrl.oracle],
   ["Request queue", marketMeta.requestQueue, explorerUrl.queue],
@@ -64,7 +69,11 @@ const faqs = [
   },
   {
     q: "Where does the price come from?",
-    a: "A Pyth push-oracle account on devnet, refreshed by a keeper from Hermes. The program re-validates the account owner, feed id, publish time and confidence on every instruction that touches a position.",
+    a: "Two modes. Oracle markets read a Pyth push-oracle account refreshed from Hermes; the program re-validates owner, feed id, publish time and confidence on every instruction. Order-book markets (tokens with no feed) price off trades: the creator seeds both sides with limit orders, the first cross becomes the official last-trade mark, and every later fill updates it.",
+  },
+  {
+    q: "Without Pyth or an AMM, how is the price maintained?",
+    a: "By the traders themselves. The creator places initial limit orders — for example a Sell at $1.10 and a Buy at $0.90. The moment a trader crosses that spread, a trade happens and becomes the official price. The permissionless cranker matches it on-chain and the liquidator uses that last traded price. No AMM: actual supply and demand. Leverage is capped at 2x and a 20%-per-minute circuit breaker pauses new exposure on wild prints.",
   },
   {
     q: "Can the operator move my funds?",
@@ -72,11 +81,11 @@ const faqs = [
   },
   {
     q: "What happens if my position goes underwater?",
-    a: "Below maintenance margin any wallet can liquidate it. The position is closed at the Pyth mark, a 0.5% notional penalty is charged, half goes to the keeper and the rest to the insurance fund.",
+    a: "Below maintenance margin any wallet can liquidate it. The position is closed at the mark — Pyth on oracle markets, the last traded price on book-priced ones — a 0.5% notional penalty is charged, half goes to the keeper (paid from the insurance fund when the position is underwater) and the rest builds the fund.",
   },
   {
     q: "Can another market be added?",
-    a: "Yes, without touching the program. initialize_market takes a base mint, a Pyth feed, margin rates and lot sizes, and derives a fresh market, book and queues. The UI reads markets from a config file; the bots loop over them.",
+    a: "Yes, without touching the program. initialize_market takes a base mint, a feed (or none, for order-book pricing), margin rates and lot sizes, and derives a fresh market, book and queues. The Market Studio lists from the wallet; bots discover on-chain markets automatically.",
   },
 ];
 
@@ -241,12 +250,12 @@ export function Steps() {
     {
       n: "02",
       title: "Place a leveraged order",
-      body: "Choose long or short, margin and leverage. The program validates the Pyth mark and locks margin before queueing the request.",
+      body: "Choose long or short, margin and leverage. The program validates the mark (Pyth or last trade) and locks margin before queueing the request. On a brand-new token, cross the creator's seeded quotes to make the first trade.",
     },
     {
       n: "03",
       title: "Settlement happens on-chain",
-      body: "The crank matches, emits a fill, and updates both sides. Close whenever you like — PnL is realised at the Pyth mark.",
+      body: "The crank matches, emits a fill, and updates both sides. Close whenever you like — PnL is realised at the mark, and profits withdraw to your wallet in USDC.",
     },
   ];
 
@@ -316,8 +325,9 @@ export function ClosingCta() {
           Trade it. Then <em>verify it.</em>
         </h2>
         <p className="pp-lead max-w-lg">
-          The terminal runs on devnet with live Pyth prices. Grab test
-          collateral from the faucet and settle a real position on-chain.
+          The terminal runs on devnet: Pyth-priced majors and order-book
+          priced long-tail tokens. Grab test collateral from the faucet and
+          settle a real position on-chain.
         </p>
         <Link href="/app" className="pp-btn pp-btn-primary">
           Open the terminal <span aria-hidden>→</span>

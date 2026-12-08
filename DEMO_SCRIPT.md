@@ -6,7 +6,7 @@ Voiceover: "Solana launches thousands of tokens every day. But if you think a to
 
 **[0:15 - 0:30] The Solution**
 (Screen: Show perpPrime landing page)
-Voiceover: "This is perpPrime. A fully on-chain, asynchronous order book. No off-chain servers. No relayer custody. Every order, match, and liquidation happens on-chain, powered by Pyth oracles and an open-source cranker bot."
+Voiceover: "This is Paradoxical, order books for the long tail. A fully on-chain, asynchronous order book. No off-chain servers. No relayer custody. Every order, match, and liquidation happens on-chain, powered by Pyth oracles and an open-source cranker bot."
 
 **[0:30 - 0:55] The Core Demo**
 (Screen: Record UI actions)

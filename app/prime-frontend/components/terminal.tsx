@@ -353,7 +353,7 @@ export default function Terminal() {
             <Link
               href="/"
               className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[#22f26c] text-[13px] font-black text-black"
-              aria-label="perpPrime home"
+              aria-label="Paradoxical home"
             >
               P
             </Link>
@@ -363,7 +363,7 @@ export default function Terminal() {
                   href="/"
                   className="text-[14px] font-semibold tracking-tight hover:text-white"
                 >
-                  perpPrime
+                  Paradoxical
                 </Link>
                 <span className="rounded-full border border-white/10 px-1.5 py-0.5 text-[9px] uppercase tracking-[0.1em] text-white/40">
                   devnet

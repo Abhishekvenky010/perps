@@ -161,16 +161,16 @@ export function Hero() {
           </p>
 
           <h1 className="pp-display mt-6">
-            perpPrime: Permissionless perps,
+            Paradoxical: order books
             <br />
-            <em>built safely.</em>
+            for the <em>long tail.</em>
           </h1>
 
           <p className="pp-lead mt-6 max-w-[30rem]">
-            Orders enter an on-chain request queue. A permissionless crank matches
-            them against an on-chain book, and the program settles every fill
-            against a Pyth price feed. New listings run in a bounded-risk
-            sandbox: capped leverage, circuit breakers, isolated margin.
+            Create a token, list its perp, and let supply and demand price it.
+            Majors settle on Pyth; brand-new tokens trade against
+            creator-seeded quotes — the first cross sets the mark. No AMM, no
+            listing committee: 2x leverage, circuit breakers, isolated margin.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -196,7 +196,7 @@ export function Hero() {
             <span className="text-white/15">/</span>
             <span>No relayer custody</span>
             <span className="text-white/15">/</span>
-            <span>Pyth-priced settlement</span>
+            <span>Supply &amp; demand pricing</span>
           </div>
         </div>
 
@@ -274,7 +274,9 @@ export function Hero() {
 
           <div className="flex items-center justify-between border-t border-white/[0.06] bg-black/20 px-5 py-2.5 text-[10.5px] text-white/35">
             <span className="pp-mono">program {short}</span>
-            <span className="pp-mono">collateral · 6dp USDC</span>
+            <Link href="/markets" className="pp-mono transition-colors hover:text-white/70">
+              also live: APP-PERP · book-priced →
+            </Link>
           </div>
         </div>
       </div>

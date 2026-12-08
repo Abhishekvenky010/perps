@@ -14,13 +14,13 @@ const mono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "perpPrime — perpetual futures, matched on-chain",
+  title: "Paradoxical | Order Books for the Long Tail",
   description:
-    "A Phoenix-style perpetual futures exchange on Solana. Orders queue on-chain, a permissionless crank matches them, and every fill settles against a Pyth price feed inside the program.",
+    "A Phoenix-style perpetual futures exchange on Solana. Anyone can create a token and list its perp: majors settle on Pyth, new tokens price off their own order book — creator-seeded quotes, last-trade marks, 2x sandbox leverage. No AMM, no backend, no relayer custody.",
   openGraph: {
-    title: "perpPrime — perpetual futures, matched on-chain",
+    title: "Paradoxical | Order Books for the Long Tail",
     description:
-      "On-chain order queue, permissionless matching, Pyth-priced settlement. No backend, no relayer custody.",
+      "On-chain order queue, permissionless matching. Pyth-priced majors, order-book priced long tail. No backend, no relayer custody.",
     type: "website",
   },
 };

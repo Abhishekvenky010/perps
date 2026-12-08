@@ -223,7 +223,7 @@ export default function LiquidityPanel() {
             <Link
               href="/"
               className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-[#22f26c] text-[13px] font-black text-black"
-              aria-label="perpPrime home"
+              aria-label="Paradoxical home"
             >
               P
             </Link>
@@ -233,7 +233,7 @@ export default function LiquidityPanel() {
                   href="/"
                   className="text-[14px] font-semibold tracking-tight hover:text-white"
                 >
-                  perpPrime
+                  Paradoxical
                 </Link>
                 <span className="rounded-full border border-white/10 px-1.5 py-0.5 text-[9px] uppercase tracking-[0.1em] text-white/40">
                   liquidity
@@ -276,7 +276,7 @@ export default function LiquidityPanel() {
               <em>Keep the margin.</em>
             </h1>
             <p className="pp-lead mt-5 max-w-[34rem]">
-              perpPrime has no AMM: liquidity is real limit orders collateralised
+              Paradoxical has no AMM: liquidity is real limit orders collateralised
               in USDC. Pick a market, deposit, and quote both sides in one
               batched signature. Every order is a normal user order.
             </p>
@@ -628,7 +628,7 @@ export default function LiquidityPanel() {
 
         <footer className="mt-10 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-4 text-[10.5px] text-white/30">
           <span>
-            orders are signed by your wallet; perpPrime never holds your margin
+            orders are signed by your wallet; Paradoxical never holds your margin
           </span>
           <span>devnet only · not audited</span>
         </footer>

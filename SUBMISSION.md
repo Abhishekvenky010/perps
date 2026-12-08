@@ -1,9 +1,9 @@
-# perpPrime - Fully On-Chain Perps Engine
+# Paradoxical — Order Books for the Long Tail
 
 **Track:** Perps and Prediction Markets
 
-## What is perpPrime?
-perpPrime is a Solana-native perpetual futures exchange with a fully on-chain, asynchronous order book. Unlike Drift or Hyperliquid, we use zero off-chain matching engines and zero relayer custody. Orders are queued on-chain, matched by a permissionless cranker, and settled using Pyth push oracles on oracle-priced markets — or the last traded price on order-book priced markets for tokens with no Pyth feed.
+## What is Paradoxical?
+Paradoxical is a Solana-native perpetual futures exchange with a fully on-chain, asynchronous order book. Unlike Drift or Hyperliquid, we use zero off-chain matching engines and zero relayer custody. Orders are queued on-chain, matched by a permissionless cranker, and settled using Pyth push oracles on oracle-priced markets — or the last traded price on order-book priced markets for tokens with no Pyth feed.
 
 ## The Problem We Solve
 Major perp DEXs require centralized listing committees and professional market makers. This leaves 99% of Solana tokens (the long tail) without any way to be shorted. We built the engine to fix this.

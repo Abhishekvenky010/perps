@@ -85,6 +85,7 @@ export function Ticker() {
     },
     { label: "max leverage", value: "10x" },
     { label: "oracle", value: "Pyth push · 60s max age", tone: "muted" },
+    { label: "APP-PERP", value: "book-priced · 2x sandbox", tone: "muted" },
     { label: "matching", value: "permissionless crank", tone: "muted" },
     { label: "liquidation fee", value: "0.50% notional" },
     { label: "keeper share", value: "50%" },

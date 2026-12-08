@@ -15,10 +15,10 @@ const pillars = [
   {
     tag: "02 · sandbox",
     title: "Pre-Market Sandbox",
-    body: "Long-tail assets graduate on-chain. A new listing starts with a leverage cap and a circuit breaker stored in the market account, so risk is bounded by protocol parameters, not trust.",
+    body: "Long-tail assets graduate on-chain. A new listing starts with a leverage cap and a circuit breaker stored in the market account, so risk is bounded by protocol parameters, not trust. Tokens with no Pyth feed are forced into this sandbox at listing time.",
     points: [
       "2x leverage cap on new tokens (10x for majors)",
-      "10% single-step circuit breaker halts new exposure",
+      "Circuit breakers halt new exposure (10% majors, ≤20%/min book-priced)",
       "Cancels and liquidations always remain executable",
     ],
     accent: "#ffb347",
@@ -26,11 +26,11 @@ const pillars = [
   {
     tag: "03 · keepers",
     title: "Permissionless liquidation",
-    body: "Anyone can run the open-source keeper. It watches Pyth marks, liquidates unhealthy positions, and settles fills. The protocol pays a fee for the work instead of hiring a privileged operator.",
+    body: "Anyone can run the open-source keeper. It watches marks — Pyth or last trade — liquidates unhealthy positions, and settles fills. The protocol pays a fee for the work instead of hiring a privileged operator.",
     points: [
       "Open-source liquidation bot",
       "0.5% penalty, half to the keeper",
-      "Insurance fund backstops bad debt",
+      "Insurance fund pays underwater bounties",
     ],
     accent: "#5ea8ff",
   },
@@ -50,7 +50,7 @@ export function Safety() {
         </div>
         <p className="max-w-sm text-[13.5px] leading-relaxed text-white/40">
           The long tail is where perps matter most — and where an unaudited AMM
-          is most dangerous. perpPrime ships a bounded-risk sandbox instead, and
+          is most dangerous. Paradoxical ships a bounded-risk sandbox instead, and
           every guard is enforced by the program.
         </p>
       </div>

@@ -3,9 +3,9 @@ import { Suspense } from "react";
 import LiquidityPanel from "@/components/liquidity-panel";
 
 export const metadata: Metadata = {
-  title: "perpPrime — liquidity",
+  title: "Paradoxical — liquidity",
   description:
-    "Quote both sides of a perpPrime market with your own wallet. Limit orders, isolated margin, no AMM.",
+    "Quote both sides of a Paradoxical market with your own wallet. Limit orders, isolated margin, no AMM.",
 };
 
 export default function Page() {

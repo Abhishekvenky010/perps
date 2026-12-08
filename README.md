@@ -1,7 +1,9 @@
-# perpPrime
+# Paradoxical — Order Books for the Long Tail
 
-**A Solana-native perpetual futures exchange with an on-chain order book, Pyth
-oracle pricing, isolated margin and a permissionless crank.**
+**Paradoxical is a Solana-native perpetual futures exchange with an on-chain
+order book: Pyth oracle pricing for majors, order-book pricing for the long
+tail, isolated margin and a permissionless crank. (Repo/program identifiers
+still use the original codename `perpPrime`.)**
 
 Built for the *Perps and Prediction Markets* hackathon.
 
