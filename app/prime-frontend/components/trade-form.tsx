@@ -1,4 +1,5 @@
 "use client";
+import { TrendingDown, TrendingUp } from "lucide-react";
 
 import { useMemo, useState } from "react";
 import { PAIR } from "@/lib/perp";
@@ -104,22 +105,24 @@ export function TradeForm({
       <div className="grid grid-cols-2 gap-2 rounded-xl bg-white/[0.04] p-1">
         <button
           onClick={() => setSide("long")}
-          className={`rounded-lg py-2.5 text-[12.5px] font-semibold transition ${
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-2.5 text-[12.5px] font-semibold transition ${
             side === "long"
               ? "bg-[#22f26c]/15 text-[#5ef2a2] ring-1 ring-[#22f26c]/35"
               : "text-white/40 hover:text-white/70"
           }`}
         >
+          <TrendingUp size={14} strokeWidth={2.4} />
           Long
         </button>
         <button
           onClick={() => setSide("short")}
-          className={`rounded-lg py-2.5 text-[12.5px] font-semibold transition ${
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-2.5 text-[12.5px] font-semibold transition ${
             side === "short"
               ? "bg-[#ff5f7d]/15 text-[#ff8fa3] ring-1 ring-[#ff5f7d]/35"
               : "text-white/40 hover:text-white/70"
           }`}
         >
+          <TrendingDown size={14} strokeWidth={2.4} />
           Short
         </button>
       </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ArrowRight, ArrowUpRight, Scale, ServerOff, ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getOracle, getVaultBalance, marketMeta, type Oracle } from "@/lib/live";
 import { appendTick, loadTicks, type Tick } from "@/lib/history";
@@ -176,7 +177,7 @@ export function Hero() {
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Link href="/app" className="pp-btn pp-btn-primary">
               Launch the terminal
-              <span aria-hidden>→</span>
+              <ArrowRight size={16} strokeWidth={2.5} aria-hidden />
             </Link>
             <a
               href={`https://explorer.solana.com/address/${marketMeta.programId}?cluster=devnet`}
@@ -185,18 +186,22 @@ export function Hero() {
               className="pp-btn"
             >
               Read the program
-              <span aria-hidden className="text-white/40">
-                ↗
-              </span>
+              <ArrowUpRight size={15} className="text-white/40" aria-hidden />
             </a>
           </div>
 
           <div className="mt-9 flex flex-wrap gap-x-6 gap-y-2 text-[12px] text-white/40">
-            <span>No backend</span>
+            <span className="inline-flex items-center gap-1.5">
+              <ServerOff size={13} className="text-white/30" /> No backend
+            </span>
             <span className="text-white/15">/</span>
-            <span>No relayer custody</span>
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck size={13} className="text-white/30" /> No relayer custody
+            </span>
             <span className="text-white/15">/</span>
-            <span>Supply &amp; demand pricing</span>
+            <span className="inline-flex items-center gap-1.5">
+              <Scale size={13} className="text-white/30" /> Supply &amp; demand pricing
+            </span>
           </div>
         </div>
 

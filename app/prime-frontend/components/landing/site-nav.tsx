@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Github, Zap } from "lucide-react";
 
 export function SiteNav() {
   return (
@@ -64,11 +65,13 @@ export function SiteNav() {
             href="https://github.com/Abhishekvenky010/perps"
             target="_blank"
             rel="noreferrer"
-            className="hidden text-[13px] text-white/50 transition-colors hover:text-white sm:block"
+            className="hidden items-center gap-1.5 text-[13px] text-white/50 transition-colors hover:text-white sm:flex"
           >
+            <Github size={15} />
             GitHub
           </a>
           <Link href="/app" className="pp-btn pp-btn-primary pp-btn-sm">
+            <Zap size={14} strokeWidth={2.5} />
             Launch terminal
           </Link>
         </div>

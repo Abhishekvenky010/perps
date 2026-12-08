@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Github } from "lucide-react";
 
 export function SiteFooter() {
   return (
@@ -79,9 +80,9 @@ export function SiteFooter() {
                   href="https://github.com/Abhishekvenky010/perps"
                   target="_blank"
                   rel="noreferrer"
-                  className="hover:text-white"
+                  className="inline-flex items-center gap-1.5 hover:text-white"
                 >
-                  Repository ↗
+                  <Github size={13} /> Repository ↗
                 </a>
               </li>
               <li>

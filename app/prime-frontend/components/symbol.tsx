@@ -1,5 +1,7 @@
 "use client";
 
+import { TokenBadge } from "./token-badge";
+
 export type SymbolProps = {
   pair?: string;
   isolated?: boolean;
@@ -8,6 +10,7 @@ export type SymbolProps = {
 export function Symbol({ pair = "SOL-PERP", isolated = true }: SymbolProps) {
   return (
     <div className="flex flex-wrap items-center gap-2">
+      <TokenBadge pair={pair} size={22} />
       <span className="text-[13px] font-semibold tracking-tight text-white/90">
         {pair}
       </span>

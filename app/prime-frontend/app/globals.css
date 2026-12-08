@@ -247,7 +247,10 @@ html {
 .pp-display em {
   font-style: italic;
   font-weight: 600;
-  color: var(--pp-muted);
+  background: linear-gradient(92deg, #22f26c 0%, #2ee6a8 55%, #14f195 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 @media (min-width: 900px) {
   /* Keep the emphasis on one line when there is room for it. */
@@ -288,13 +291,22 @@ html {
   background: rgba(255, 255, 255, 0.045);
 }
 .pp-btn-primary {
-  background: var(--pp-accent);
+  background: linear-gradient(180deg, #3dff86, var(--pp-accent));
   border-color: var(--pp-accent);
   color: #04150b;
+  box-shadow:
+    0 8px 28px rgba(34, 242, 108, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 .pp-btn-primary:hover {
-  background: #3dff86;
+  background: linear-gradient(180deg, #5cff9d, #3dff86);
   border-color: #3dff86;
+  box-shadow:
+    0 10px 34px rgba(34, 242, 108, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+.pp-btn:active {
+  transform: scale(0.98);
 }
 .pp-btn-sm {
   height: 36px;
@@ -304,11 +316,41 @@ html {
 .pp-card {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.038),
+    rgba(255, 255, 255, 0.045),
     rgba(255, 255, 255, 0.012)
   );
   border: 1px solid var(--pp-line);
   border-radius: 18px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 18px 44px rgba(0, 0, 0, 0.28);
+}
+
+::selection {
+  background: rgba(34, 242, 108, 0.32);
+  color: #eafff2;
+}
+
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid rgba(34, 242, 108, 0.55);
+  outline-offset: 2px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
 }
 .pp-mono {
   font-family: var(--pp-mono);

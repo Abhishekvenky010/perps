@@ -10,6 +10,7 @@ import { OrdersActivity } from "./orders-activity";
 import { PriceChart } from "./price-chart";
 import { TradeForm } from "./trade-form";
 import { Symbol } from "./symbol";
+import { TokenBadge } from "./token-badge";
 import { appendTick, loadTicks, type Tick } from "@/lib/history";
 import {
   cancelOrders,
@@ -437,6 +438,7 @@ export default function Terminal() {
                     : "border-white/[0.08] bg-white/[0.02] text-white/50 hover:text-white/80"
                 }`}
               >
+                <TokenBadge pair={m.pair} size={16} />
                 <span className={active ? "font-semibold" : ""}>{m.pair}</span>
                 {px > 0 && (
                   <span className="pp-mono text-white/45">${fmtPrice(px)}</span>

@@ -1,5 +1,19 @@
 import Link from "next/link";
 import { explorerUrl, marketMeta } from "@/lib/live";
+import {
+  Activity,
+  BadgeCheck,
+  Coins,
+  Gavel,
+  Layers,
+  PenLine,
+  ShieldCheck,
+  TrendingUp,
+  Wallet,
+  Zap,
+} from "lucide-react";
+
+const instructionIcons = [PenLine, Zap, Layers, Coins];
 
 const instructions = [
   {
@@ -26,18 +40,21 @@ const instructions = [
 
 const primitives = [
   {
+    icon: Activity,
     label: "Pricing",
     title: "Pyth where it exists, the book where it doesn't",
     body: "Majors settle on Pyth, verified in-program: account owner, stored feed id, 60-second maximum age, 100 bps confidence band. A token with no feed lists order-book priced instead — the creator seeds both sides and the first cross becomes the official last-trade mark. No AMM anywhere.",
     points: ["push-oracle PDA for majors", "creator-seeded quotes for new tokens", "last trade = mark, enforced on-chain"],
   },
   {
+    icon: ShieldCheck,
     label: "Risk",
     title: "Isolated margin, shared vault",
     body: "Each position carries its own collateral, so one trader's loss cannot touch another's margin. PnL moves between collateral accounts at settlement, never between balances the program does not own.",
     points: ["10x majors · 2x sandbox cap", "5% maintenance", "per-position margin"],
   },
   {
+    icon: Gavel,
     label: "Liquidation",
     title: "Open to anyone, paid to the caller",
     body: "When equity drops below maintenance, any wallet can liquidate — at the Pyth mark, or at the last traded price on book-priced markets. The penalty is 0.5% of notional; half goes to the keeper, and the insurance fund pays the bounty even when a position is underwater.",
@@ -115,8 +132,18 @@ export function Instructions() {
             className="pp-card group p-6 transition-colors hover:border-white/15"
           >
             <div className="flex items-center justify-between">
-              <span className="pp-mono text-[12.5px] text-[#22f26c]">
-                {ix.name}
+              <span className="flex items-center gap-2.5">
+                {(() => {
+                  const Icon = instructionIcons[i];
+                  return (
+                    <span className="grid h-8 w-8 place-items-center rounded-[9px] border border-[#22f26c]/20 bg-[#22f26c]/[0.07] text-[#22f26c]">
+                      <Icon size={15} />
+                    </span>
+                  );
+                })()}
+                <span className="pp-mono text-[12.5px] text-[#22f26c]">
+                  {ix.name}
+                </span>
               </span>
               <span className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] uppercase tracking-[0.1em] text-white/40">
                 {ix.tag}
@@ -159,8 +186,13 @@ export function Primitives() {
         <div className="mt-10 grid gap-3 lg:grid-cols-3">
           {primitives.map((p) => (
             <div key={p.label} className="pp-card flex flex-col p-6">
-              <span className="text-[10px] uppercase tracking-[0.16em] text-white/35">
-                {p.label}
+              <span className="flex items-center gap-2.5">
+                <span className="grid h-8 w-8 place-items-center rounded-[9px] border border-white/10 bg-white/[0.04] text-[#22f26c]">
+                  <p.icon size={15} />
+                </span>
+                <span className="text-[10px] uppercase tracking-[0.16em] text-white/35">
+                  {p.label}
+                </span>
               </span>
               <h3 className="mt-3 text-[17px] font-semibold tracking-tight">
                 {p.title}
@@ -243,16 +275,19 @@ export function Verify() {
 export function Steps() {
   const steps = [
     {
+      icon: Wallet,
       n: "01",
       title: "Deposit collateral",
       body: "USDC moves from your wallet into the protocol vault. Your user account records available and locked margin.",
     },
     {
+      icon: TrendingUp,
       n: "02",
       title: "Place a leveraged order",
       body: "Choose long or short, margin and leverage. The program validates the mark (Pyth or last trade) and locks margin before queueing the request. On a brand-new token, cross the creator's seeded quotes to make the first trade.",
     },
     {
+      icon: BadgeCheck,
       n: "03",
       title: "Settlement happens on-chain",
       body: "The crank matches, emits a fill, and updates both sides. Close whenever you like — PnL is realised at the mark, and profits withdraw to your wallet in USDC.",
@@ -271,7 +306,12 @@ export function Steps() {
         <div className="mt-10 grid gap-8 md:grid-cols-3">
           {steps.map((s) => (
             <div key={s.n} className="border-t border-white/10 pt-5">
-              <div className="pp-mono text-[11px] text-[#22f26c]">{s.n}</div>
+              <div className="flex items-center justify-between">
+                <span className="pp-mono text-[11px] text-[#22f26c]">{s.n}</span>
+                <span className="grid h-8 w-8 place-items-center rounded-[9px] border border-white/10 bg-white/[0.04] text-white/60">
+                  <s.icon size={15} />
+                </span>
+              </div>
               <h3 className="mt-3 text-[16px] font-semibold">{s.title}</h3>
               <p className="mt-2 text-[13.5px] leading-relaxed text-white/50">
                 {s.body}

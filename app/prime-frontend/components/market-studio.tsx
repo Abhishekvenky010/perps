@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PublicKey } from "@solana/web3.js";
 import { connection, decodePriceUpdate, getProgram } from "@/lib/perp";
 import ListMarketForm from "@/components/list-market-form";
+import { TokenBadge } from "@/components/token-badge";
 import {
   FEED_CATALOG,
   feedCapacity,
@@ -54,6 +55,7 @@ function ListingCard({
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
+            <TokenBadge pair={pair} size={24} />
             <h3 className="text-[16px] font-semibold tracking-tight">{pair}</h3>
             <span
               className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.08em] ${

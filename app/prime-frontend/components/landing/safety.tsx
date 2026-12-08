@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { Bot, FlaskConical, Vault } from "lucide-react";
 
 const pillars = [
   {
+    icon: Vault,
     tag: "01 · isolated",
     title: "Isolated margin",
     body: "Every position carries its own collateral. A loss on one market can never reach the rest of your account, and the worst case is bounded by what you posted.",
@@ -13,6 +15,7 @@ const pillars = [
     accent: "#22f26c",
   },
   {
+    icon: FlaskConical,
     tag: "02 · sandbox",
     title: "Pre-Market Sandbox",
     body: "Long-tail assets graduate on-chain. A new listing starts with a leverage cap and a circuit breaker stored in the market account, so risk is bounded by protocol parameters, not trust. Tokens with no Pyth feed are forced into this sandbox at listing time.",
@@ -24,6 +27,7 @@ const pillars = [
     accent: "#ffb347",
   },
   {
+    icon: Bot,
     tag: "03 · keepers",
     title: "Permissionless liquidation",
     body: "Anyone can run the open-source keeper. It watches marks — Pyth or last trade — liquidates unhealthy positions, and settles fills. The protocol pays a fee for the work instead of hiring a privileged operator.",
@@ -62,11 +66,23 @@ export function Safety() {
             className="pp-card relative flex flex-col p-6"
             style={{ borderTopColor: `${p.accent}55`, borderTopWidth: 1 }}
           >
-            <span
-              className="text-[10px] uppercase tracking-[0.16em]"
-              style={{ color: p.accent }}
-            >
-              {p.tag}
+            <span className="flex items-center gap-2.5">
+              <span
+                className="grid h-8 w-8 place-items-center rounded-[9px] border"
+                style={{
+                  color: p.accent,
+                  borderColor: `${p.accent}33`,
+                  backgroundColor: `${p.accent}0f`,
+                }}
+              >
+                <p.icon size={15} />
+              </span>
+              <span
+                className="text-[10px] uppercase tracking-[0.16em]"
+                style={{ color: p.accent }}
+              >
+                {p.tag}
+              </span>
             </span>
             <h3 className="mt-3 text-[17px] font-semibold tracking-tight">
               {p.title}
