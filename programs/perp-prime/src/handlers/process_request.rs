@@ -252,7 +252,29 @@ pub fn process_request(ctx:Context<ProcessRequest>,pair:String)->Result<()>{
             market.last_oracle_price,
             market.circuit_breaker_bps
         );
-        return Err(error!(ErrorCode::CircuitBreakerTripped));
+
+        // Reject this order, but never wedge the FIFO queue: a failed
+        // instruction would leave the same request at the head forever and
+        // block every cancel behind it. Emit a cancel event instead so the
+        // margin is refunded off the same path as a normal cancel.
+        let rejected_qty = open_orders_account
+            .find_order_by_order_id(taker_order.order_id)
+            .map(|idx| open_orders_account.orders[idx].quantity)
+            .unwrap_or(0);
+        let cancel_event = CancelEventPod::new(
+            taker_order.order_id,
+            pubkey_to_array(taker_order.user),
+            rejected_qty,
+        );
+        let item = EventQueueEntry {
+            raw: cast(cancel_event),
+            timestamp: Clock::get()?.unix_timestamp,
+        };
+        event_queue.push(&item)?;
+        request_queue.pop()?;
+        // `last_oracle_price` is intentionally left stale: the market stays
+        // paused for new exposure until a cancel or liquidation re-anchors it.
+        return Ok(());
     }
 
     match taker_order.request_type {

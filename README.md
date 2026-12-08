@@ -93,7 +93,8 @@ prices anywhere in the stack.
 - **Circuit breaker** (`circuit_breaker_bps`): if the next Pyth mark moves more
   than 10% from the last accepted mark, `process_request` rejects new OPEN
   exposure. Cancels and liquidations still execute, which is how a paused market
-  re-anchors. `0` disables the breaker for a market.
+  re-anchors. A rejected OPEN is auto-cancelled and its margin refunded instead
+  of being left at the head of the FIFO queue. `0` disables the breaker.
 - **5% maintenance margin** on both markets.
 - Liquidation is permissionless: `keeper/liquidator.ts` discovers every market,
   marks positions and calls `liquidate_position`; the caller receives 50% of the
