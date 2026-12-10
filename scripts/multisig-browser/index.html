@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>perpPrime multisig drill (Phantom signer)</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 760px; padding: 0 1rem; }
+      h1 { font-size: 1.3rem; }
+      button { font-size: 1rem; padding: .5rem 1rem; margin: .25rem .25rem .25rem 0; cursor: pointer; }
+      #log { background: #111; color: #9f9; padding: 1rem; height: 320px; overflow: auto; white-space: pre-wrap; font-size: .85rem; }
+      input { font-size: .95rem; padding: .35rem; }
+      .step { border: 1px solid #ccc; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+    </style>
+  </head>
+  <body>
+    <h1>perpPrime multisig drill — test proposal</h1>
+    <p>
+      Vault <code>HpXAp5szDbBDry9MpmtNBrgpYLtLhB4TeXr64pwV9tEN</code> · 2-of-2 ·
+      test = send 0.01 SOL from vault to member 1. Make sure Phantom is set to
+      <b>Devnet</b> (Settings → Developer Settings → Solana Network → Devnet).
+    </p>
+    <div>
+      <label>RPC <input id="rpc" size="52" value="https://api.devnet.solana.com" /></label>
+    </div>
+    <p><button id="connect">Connect Phantom</button></p>
+    <div id="who">Not connected</div>
+    <div id="state">loading…</div>
+    <p><button id="refresh">Refresh state</button>
+       Transaction index <input id="txindex" size="6" value="1" /></p>
+
+    <div class="step">
+      <b>Step 1 — Member 1 creates the test proposal</b><br />
+      <button id="step1">1. Create proposal (member 1)</button>
+    </div>
+    <div class="step">
+      <b>Step 2 — Member 2 approves</b> (switch Phantom account first)<br />
+      <button id="step2">2. Approve (member 2)</button>
+    </div>
+    <div class="step">
+      <b>Step 3 — Either member executes</b><br />
+      <button id="step3">3. Execute</button>
+    </div>
+
+    <pre id="log"></pre>
+    <script src="./app.js"></script>
+  </body>
+</html>
