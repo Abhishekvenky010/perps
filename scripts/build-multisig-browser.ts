@@ -19,6 +19,8 @@ await build({
   format: "iife",
   outfile: `${outdir}/app.js`,
   target: ["es2020"],
+  inject: ["scripts/multisig-browser/polyfill.ts"],
+  banner: { js: "window.global = window;" },
 });
 
 copyFileSync("scripts/multisig-browser/index.html", `${outdir}/index.html`);

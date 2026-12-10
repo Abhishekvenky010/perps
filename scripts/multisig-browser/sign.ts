@@ -41,8 +41,16 @@ function log(msg: string) {
 }
 
 function provider(): any {
-  const p = (window as any).solana;
-  if (!p?.isPhantom) throw new Error("Phantom not found — open this page in the browser with the Phantom extension");
+  // Recent Phantom injects at window.phantom.solana; window.solana is the
+  // older location (and may belong to a different wallet when several are
+  // installed). Prefer Phantom explicitly, fall back to any Solana wallet.
+  const w = window as any;
+  const p = w.phantom?.solana ?? w.solana;
+  if (!p?.connect) {
+    throw new Error(
+      "No Solana wallet found on this page. Open this page in the browser where Phantom is installed (Chrome/Brave/Arc), and make sure Phantom is unlocked."
+    );
+  }
   return p;
 }
 
@@ -183,5 +191,14 @@ wire("refresh", refreshState);
 wire("step1", step1Create);
 wire("step2", step2Approve);
 wire("step3", step3Execute);
+window.addEventListener("error", (e) => {
+  log(`page error: ${e.message}`);
+});
 refreshState().catch((e) => log(`initial state load failed: ${e?.message ?? e}`));
 log("Ready. Make sure Phantom is on Devnet, then Connect.");
+log(
+  `wallet detected: ${(() => {
+    const w = window as any;
+    return w.phantom?.solana ? "Phantom (window.phantom.solana)" : w.solana ? "window.solana" : "none";
+  })()}`
+);
