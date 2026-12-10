@@ -87,9 +87,9 @@ async function discoverMarkets(env: ReturnType<typeof loadEnv>) {
     const account = await env.program.account.market.fetch(address);
     return [ctxFromAccount(address, account)];
   }
-  // 417 bytes is the current Market layout; pre-sandbox accounts (401) are
-  // still on devnet and would fail to deserialize.
-  const all = await env.program.account.market.all([{ dataSize: 417 }]);
+  // 434 bytes is the current Market layout (risk-cap fields included).
+  // Pre-migration accounts are filtered out until `migrate_market` grows them.
+  const all = await env.program.account.market.all([{ dataSize: 434 }]);
   const byAddress = new Map<string, MarketCtx>();
   for (const { publicKey, account } of all as any[]) {
     byAddress.set(publicKey.toBase58(), ctxFromAccount(publicKey, account));
@@ -180,6 +180,7 @@ async function drainEvents(env: ReturnType<typeof loadEnv>, m: MarketCtx) {
       .consumeEvents(new anchor.BN(take))
       .accounts({
         cranker: env.payer.publicKey,
+        config: pda.config(),
         market: m.address,
         eventQueue: m.eventQueue,
         baseMint: m.baseMint,

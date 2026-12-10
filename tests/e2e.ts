@@ -88,7 +88,7 @@ async function main() {
       "SOL-PERP",
       FEED,
       new BN(0),
-      new BN(1_000_000_000), // funding clamp: $1 premium
+      new BN(10_000), // funding clamp: 1% of notional per interval
       new BN(INITIAL_MARGIN_BPS),
       new BN(MAINTENANCE_BPS),
       baseMint,
@@ -96,7 +96,9 @@ async function main() {
       new BN(1),
       new BN(1),
       new BN(100_000), // 10x max leverage
-      new BN(1_000) // 10% circuit breaker
+      new BN(1_000), // 10% circuit breaker
+      new BN(2_000_000_000_000), // $2M open-interest cap
+      new BN(250_000_000_000) // $250k per-trader cap
     )
     .accounts({
       signer: payer.publicKey,
@@ -235,6 +237,7 @@ async function main() {
       .consumeEvents(new BN(16))
       .accounts({
         cranker: keeper.kp.publicKey,
+        config: pda.config(),
         market,
         eventQueue,
         baseMint,

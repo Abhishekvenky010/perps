@@ -188,6 +188,7 @@ async function main() {
       .consumeEvents(new BN(16))
       .accounts({
         cranker: payer.publicKey,
+        config: pda.config(),
         market,
         eventQueue: new PublicKey(devnet.eventQueue),
         baseMint,

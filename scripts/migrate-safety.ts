@@ -35,6 +35,8 @@ type Spec = {
   maintenanceBps: number;
   maxLeverageBps: number;
   circuitBreakerBps: number;
+  maxOpenInterest: number;
+  maxPositionNotional: number;
 };
 
 const SPECS: Spec[] = [
@@ -47,6 +49,8 @@ const SPECS: Spec[] = [
     maintenanceBps: 500,
     maxLeverageBps: 100_000, // 10x
     circuitBreakerBps: 1_000, // 10%
+    maxOpenInterest: 2_000_000_000_000, // $2M
+    maxPositionNotional: 250_000_000_000, // $250k
   },
   {
     pair: "PYTH-PERP",
@@ -57,6 +61,8 @@ const SPECS: Spec[] = [
     maintenanceBps: 500,
     maxLeverageBps: 20_000, // 2x
     circuitBreakerBps: 1_000, // 10%
+    maxOpenInterest: 250_000_000_000, // $250k
+    maxPositionNotional: 25_000_000_000, // $25k
   },
 ];
 
@@ -90,6 +96,8 @@ async function main() {
       maintenanceBps: spec.maintenanceBps,
       maxLeverageBps: spec.maxLeverageBps,
       circuitBreakerBps: spec.circuitBreakerBps,
+      maxOpenInterest: spec.maxOpenInterest,
+      maxPositionNotional: spec.maxPositionNotional,
     };
 
     console.log(`\n${spec.pair}`);
@@ -105,7 +113,7 @@ async function main() {
           spec.pair,
           new PublicKey(Buffer.from(spec.feedId, "hex")),
           new BN(0),
-          new BN(1_000_000_000),
+          new BN(10_000),
           new BN(spec.initialBps),
           new BN(spec.maintenanceBps),
           baseMint,
@@ -113,7 +121,9 @@ async function main() {
           new BN(1),
           new BN(1),
           new BN(spec.maxLeverageBps),
-          new BN(spec.circuitBreakerBps)
+          new BN(spec.circuitBreakerBps),
+          new BN(spec.maxOpenInterest),
+          new BN(spec.maxPositionNotional)
         )
         .accounts({
           signer: payer.publicKey,

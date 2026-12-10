@@ -22,6 +22,74 @@ pub mod perp_prime {
         Ok(())
     }
 
+    pub fn set_pause(ctx: Context<SetPause>, paused: bool) -> Result<()> {
+        handlers::set_pause(ctx, paused)
+    }
+
+    pub fn transfer_admin(ctx: Context<TransferAdmin>) -> Result<()> {
+        handlers::transfer_admin(ctx)
+    }
+
+    pub fn set_liquidation_fee(ctx: Context<SetLiquidationFee>, fee_bps: u8) -> Result<()> {
+        handlers::set_liquidation_fee(ctx, fee_bps)
+    }
+
+    /// Grow a Market account created before the risk-cap fields existed.
+    /// Idempotent; the new bytes are zeroed (Active status, unlimited caps)
+    /// and the admin can tune them with `set_market_caps`.
+    pub fn migrate_market(ctx: Context<MigrateMarket>) -> Result<()> {
+        handlers::migrate_market(ctx)
+    }
+
+    pub fn set_market_caps(
+        ctx: Context<SetMarketCaps>,
+        max_open_interest: u64,
+        max_position_notional: u64,
+    ) -> Result<()> {
+        handlers::set_market_caps(ctx, max_open_interest, max_position_notional)
+    }
+
+    pub fn set_market_status(ctx: Context<SetMarketStatus>, status: MarketStatus) -> Result<()> {
+        handlers::set_market_status(ctx, status)
+    }
+
+    /// Set a market's funding clamp (1e6-scaled fraction per interval, 0
+    /// disables) and funding interval in hours.
+    pub fn set_funding_config(
+        ctx: Context<SetFundingConfig>,
+        funding_clamp: i64,
+        funding_interval_hours: u8,
+    ) -> Result<()> {
+        handlers::set_funding_config(ctx, funding_clamp, funding_interval_hours)
+    }
+
+    /// Grow a legacy `GlobalConfig` account for the `uncovered_bad_debt`
+    /// field. Idempotent; the counter starts at 0.
+    pub fn migrate_config(ctx: Context<MigrateConfig>) -> Result<()> {
+        handlers::migrate_config(ctx)
+    }
+
+    /// Set the uncovered-bad-debt counter to an absolute value (quote units).
+    pub fn set_uncovered_bad_debt(
+        ctx: Context<SetUncoveredBadDebt>,
+        uncovered_bad_debt: u64,
+    ) -> Result<()> {
+        handlers::set_uncovered_bad_debt(ctx, uncovered_bad_debt)
+    }
+
+    /// Set the aggregate total-claims counter to an absolute value (quote
+    /// units). For seeding after migration / correcting measured drift.
+    pub fn set_total_claims(ctx: Context<SetTotalClaims>, total_claims: u64) -> Result<()> {
+        handlers::set_total_claims(ctx, total_claims)
+    }
+
+    /// ADL: haircut winning positions supplied as remaining accounts
+    /// (position + user account pairs) to absorb recorded uncovered bad
+    /// debt, bounded per-position by unrealized profit at the stored mark.
+    pub fn apply_adl<'info>(ctx: Context<'_, '_, 'info, 'info, ApplyAdl<'info>>) -> Result<()> {
+        handlers::apply_adl(ctx)
+    }
+
     pub fn initialize_market(
         ctx: Context<InitializeMarket>,
         pair: String,
@@ -36,6 +104,8 @@ pub mod perp_prime {
         quote_lot_size: u64,
         max_leverage_bps: u64,
         circuit_breaker_bps: u64,
+        max_open_interest: u64,
+        max_position_notional: u64,
     ) -> Result<()> {
         handlers::initialize_market(
             ctx,
@@ -51,6 +121,8 @@ pub mod perp_prime {
             quote_lot_size,
             max_leverage_bps,
             circuit_breaker_bps,
+            max_open_interest,
+            max_position_notional,
         )?;
         Ok(())
     }

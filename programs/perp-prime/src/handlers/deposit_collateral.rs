@@ -21,6 +21,7 @@ pub struct DepositCollateral<'info> {
     pub user_account: Account<'info, UserAccount>,
 
     #[account(
+        mut,
         seeds = [b"config"],
         bump = config.config_bump
     )]
@@ -85,6 +86,10 @@ pub fn deposit_collateral(ctx: Context<DepositCollateral>, amount: u64) -> Resul
         .available_collateral
         .checked_add(amount)
         .ok_or(ErrorCode::AdditionOverflow)?;
+
+    // Aggregate claims counter (pro-rata withdrawal denominator).
+    ctx.accounts.config.total_claims =
+        crate::risk::apply_claims_delta(ctx.accounts.config.total_claims, amount as i128);
 
     Ok(())
 }

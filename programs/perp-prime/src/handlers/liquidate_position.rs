@@ -50,6 +50,7 @@ pub struct LiquidatePosition<'info> {
     pub market: Account<'info, Market>,
 
     #[account(
+        mut,
         seeds = [b"config"],
         bump = config.config_bump,
     )]
@@ -94,6 +95,7 @@ pub fn liquidate_position(ctx: Context<LiquidatePosition>) -> Result<()> {
     let market = &mut ctx.accounts.market;
     let position = &mut ctx.accounts.user_position;
     let user_account = &mut ctx.accounts.user_account;
+    let total_before = user_account.total_collateral;
 
     require!(position.quantity != 0, ErrorCode::NothingToClose);
     require_keys_eq!(
@@ -117,6 +119,18 @@ pub fn liquidate_position(ctx: Context<LiquidatePosition>) -> Result<()> {
         // re-anchor the circuit-breaker reference for new exposure.
         mark
     };
+
+    // Settle accrued funding first: a long that already owes funding is
+    // closer to (or past) liquidation, and the keeper must not inherit the
+    // unpaid balance. Mirrored into total_collateral like every settlement.
+    market.advance_funding_index(Clock::get()?.unix_timestamp as i128)?;
+    let funding_delta = position.settle_funding(market.cummulative_funding_rate);
+    if funding_delta != 0 {
+        user_account.total_collateral = (user_account.total_collateral as i128)
+            .checked_add(funding_delta)
+            .ok_or(error!(ErrorCode::AdditionOverflow))?
+            .max(0) as u64;
+    }
 
     let notional = risk::notional(position.quantity, mark)?;
     let pnl = risk::unrealized_pnl(position.quantity, position.avg_entry_price, mark)?;
@@ -208,6 +222,63 @@ pub fn liquidate_position(ctx: Context<LiquidatePosition>) -> Result<()> {
         )?;
     }
 
+    // Insurance backstop: in an underwater liquidation the position owed
+    // more than its margin (`shortfall` below zero equity). Move what the
+    // fund can cover — after the senior keeper fee — into the vault, so
+    // winner claims are actually backed by tokens. Any remainder stays
+    // uncovered bad debt (tracked off-chain by scripts/solvency.ts; a
+    // future ADL increment haircuts winning positions to absorb it).
+    let shortfall = (-equity).max(0);
+    let insurance_after_fees = if fee_from_insurance {
+        ctx.accounts.insurance_fund
+            .amount
+            .saturating_sub(keeper_fee)
+    } else {
+        ctx.accounts.insurance_fund.amount
+    };
+    let cover = risk::insurance_cover(shortfall, insurance_after_fees);
+    if cover > 0 {
+        let cpi_accounts = TransferChecked {
+            from: ctx.accounts.insurance_fund.to_account_info(),
+            mint: ctx.accounts.quote_mint.to_account_info(),
+            to: ctx.accounts.vault.to_account_info(),
+            authority: ctx.accounts.config.to_account_info(),
+        };
+        transfer_checked(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                cpi_accounts,
+                signer,
+            ),
+            cover,
+            ctx.accounts.quote_mint.decimals,
+        )?;
+        msg!(
+            "insurance backstop: covered {} of {} shortfall ({} uncovered)",
+            cover,
+            shortfall,
+            shortfall - cover as i128
+        );
+    }
+
+    // Record whatever the fund could not absorb as uncovered bad debt. This
+    // counter is the verifiable bound a future ADL increment may draw down;
+    // saturating so an extreme gap can never brick the liquidation itself.
+    let uncovered = shortfall - cover as i128;
+    if uncovered > 0 {
+        let add = u64::try_from(uncovered).unwrap_or(u64::MAX);
+        ctx.accounts.config.uncovered_bad_debt = ctx
+            .accounts
+            .config
+            .uncovered_bad_debt
+            .saturating_add(add);
+        msg!(
+            "uncovered bad debt: {} (cumulative {})",
+            add,
+            ctx.accounts.config.uncovered_bad_debt
+        );
+    }
+
     // Accounting: the position's margin leaves `total_collateral`, whatever the
     // trader keeps (after fees) becomes spendable.
     user_account.total_collateral = user_account
@@ -219,6 +290,14 @@ pub fn liquidate_position(ctx: Context<LiquidatePosition>) -> Result<()> {
         .available_collateral
         .checked_add(returned)
         .ok_or(error!(ErrorCode::AdditionOverflow))?;
+    ctx.accounts.config.total_claims = risk::apply_claims_delta(
+        ctx.accounts.config.total_claims,
+        user_account.total_collateral as i128 - total_before as i128,
+    );
+
+    // Liquidating removes the position's long exposure (a short liquidation
+    // leaves long OI unchanged).
+    market.apply_open_interest(risk::long_delta(position.quantity, 0));
 
     position.quantity = 0;
     position.collateral = 0;

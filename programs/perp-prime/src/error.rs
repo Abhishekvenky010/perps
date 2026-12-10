@@ -133,6 +133,30 @@ pub enum ErrorCode {
 
     #[msg("Bad debt: equity exhausted")]
     BadDebt,
+
+    #[msg("Vault does not hold enough tokens to pay this withdrawal")]
+    InsufficientVaultLiquidity,
+
+    #[msg("Protocol is paused: new exposure is disabled")]
+    ProtocolPaused,
+
+    #[msg("Only the configured admin may perform this action")]
+    Unauthorized,
+
+    #[msg("Market is close-only: new exposure is disabled")]
+    MarketNotActive,
+
+    #[msg("Order would exceed this market's open-interest cap")]
+    MaxOpenInterestExceeded,
+
+    #[msg("Order would exceed the per-trader position cap")]
+    MaxPositionExceeded,
+
+    #[msg("Account is not the expected Market layout")]
+    InvalidMarketAccount,
+
+    #[msg("Account is not the expected GlobalConfig layout")]
+    InvalidConfigAccount,
 }
 
 

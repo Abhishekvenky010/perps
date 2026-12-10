@@ -68,6 +68,8 @@ pub fn initialize(ctx: Context<Initialize>,step_size:u8,fee_rate:u8,decimals:u8 
     global_config.decimals = decimals;
     global_config.max_leverage = 20;
     global_config.pause = false;
+    global_config.uncovered_bad_debt = 0;
+    global_config.total_claims = 0;
 
     Ok(())
 }

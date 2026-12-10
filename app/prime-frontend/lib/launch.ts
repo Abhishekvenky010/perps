@@ -75,6 +75,10 @@ export type ListMarketInput = {
   /** Single-step oracle move that trips the breaker, in bps. */
   breakerBps: number;
   maintenanceBps?: number;
+  /** Total open-interest cap in USDC (defaults: $1M oracle, $250k book). */
+  maxOpenInterestUsd?: number;
+  /** Per-trader notional cap in USDC (defaults: $100k oracle, $25k book). */
+  maxPositionUsd?: number;
 };
 
 export type ListMarketResult = {
@@ -150,6 +154,29 @@ export async function listMarket(
     throw new Error("Book-priced circuit breaker must be at most 20%");
   }
 
+  // On-chain risk caps, in USDC. Book-priced listings have tighter hard
+  // ceilings on-chain; mirror them here so the user sees a clear error before
+  // paying for a transaction.
+  const defaultOiUsd = bookPriced ? 250_000 : 1_000_000;
+  const defaultPosUsd = bookPriced ? 25_000 : 100_000;
+  const maxOiUsd = input.maxOpenInterestUsd ?? defaultOiUsd;
+  const maxPosUsd = input.maxPositionUsd ?? defaultPosUsd;
+  const oiCeiling = bookPriced ? 250_000 : 10_000_000;
+  const posCeiling = bookPriced ? 25_000 : 1_000_000;
+  if (
+    !Number.isFinite(maxOiUsd) ||
+    maxOiUsd <= 0 ||
+    maxOiUsd > oiCeiling ||
+    !Number.isFinite(maxPosUsd) ||
+    maxPosUsd <= 0 ||
+    maxPosUsd > posCeiling ||
+    maxPosUsd > maxOiUsd
+  ) {
+    throw new Error(
+      `Risk caps must satisfy 0 < position <= OI, OI <= $${oiCeiling.toLocaleString()}, position <= $${posCeiling.toLocaleString()}`
+    );
+  }
+
   const mint = input.baseMint?.trim() ? null : Keypair.generate();
   const baseMint = mint ? mint.publicKey : new PublicKey(input.baseMint!);
   if (!mint) {
@@ -187,7 +214,7 @@ export async function listMarket(
         ? PublicKey.default
         : new PublicKey(Buffer.from(input.feedId, "hex")),
       new BN(0),
-      new BN(1_000_000_000),
+      new BN(10_000),
       new BN(initialBps),
       new BN(input.maintenanceBps ?? 500),
       baseMint,
@@ -195,7 +222,9 @@ export async function listMarket(
       new BN(1),
       new BN(1),
       new BN(maxLeverageBps),
-      new BN(input.breakerBps)
+      new BN(input.breakerBps),
+      new BN(Math.round(maxOiUsd * 1_000_000)),
+      new BN(Math.round(maxPosUsd * 1_000_000))
     )
     .accounts({
       signer: wallet.publicKey,

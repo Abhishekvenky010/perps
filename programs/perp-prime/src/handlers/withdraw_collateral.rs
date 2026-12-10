@@ -27,6 +27,7 @@ pub struct WithdrawCollateral<'info> {
     pub user_account: Account<'info, UserAccount>,
 
     #[account(
+        mut,
         seeds = [b"config"],
         bump = config.config_bump,
     )]
@@ -53,10 +54,42 @@ pub fn withdraw_collateral(
 ) -> Result<()> {
     let user_account = &mut ctx.accounts.user_account;
 
+    require!(amount_to_withdraw > 0, ErrorCode::InvalidOrderQuantity);
     require!(
         user_account.available_collateral >= amount_to_withdraw,
         ErrorCode::InsufficientCollateral
     );
+
+    // Pro-rata payout. When aggregate claims exceed the vault's token
+    // balance the venue is undercollateralised: instead of paying early
+    // withdrawers in full until the vault drains (and failing the rest),
+    // every withdrawal pays the coverage fraction
+    // `vault / total_claims`. The claim is debited by the full requested
+    // amount; the forgiven remainder is socialised bad debt and draws down
+    // the same `uncovered_bad_debt` counter ADL absorbs (bounded by it, so
+    // the two mechanisms together socialise at most the recorded debt).
+    // A payout that rounds to zero fails cleanly and preserves the claim.
+    let requested = amount_to_withdraw;
+    let payout = crate::risk::prorata_payout(
+        requested,
+        ctx.accounts.vault.amount,
+        ctx.accounts.config.total_claims,
+    );
+    require!(payout > 0, ErrorCode::InsufficientVaultLiquidity);
+    let forgiven = requested - payout;
+    if forgiven > 0 {
+        let drawdown = forgiven.min(ctx.accounts.config.uncovered_bad_debt);
+        ctx.accounts.config.uncovered_bad_debt -= drawdown;
+        msg!(
+            "withdraw: requested {} payout {} forgiven {} (bad-debt drawdown {})",
+            requested,
+            payout,
+            forgiven,
+            drawdown
+        );
+    } else {
+        msg!("withdraw: requested {} payout {}", requested, payout);
+    }
 
     user_account.available_collateral = user_account
         .available_collateral
@@ -66,6 +99,10 @@ pub fn withdraw_collateral(
         .total_collateral
         .checked_sub(amount_to_withdraw)
         .ok_or(error!(ErrorCode::SubtractionUnderFlow))?;
+    ctx.accounts.config.total_claims = crate::risk::apply_claims_delta(
+        ctx.accounts.config.total_claims,
+        -(amount_to_withdraw as i128),
+    );
 
     let config_key = ctx.accounts.config.key();
     let seeds: &[&[u8]] = &[b"config", &[ctx.accounts.config.config_bump]];
@@ -84,7 +121,7 @@ pub fn withdraw_collateral(
             cpi_accounts,
             signer,
         ),
-        amount_to_withdraw,
+        payout,
         ctx.accounts.vault_mint.decimals,
     )?;
 

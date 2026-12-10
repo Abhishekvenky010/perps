@@ -123,7 +123,11 @@ pub fn initialize_market(
     quote_lot_size: u64,
     max_leverage_bps: u64,
     circuit_breaker_bps: u64,
+    max_open_interest: u64,
+    max_position_notional: u64,
 ) -> Result<()> {
+    require!(!ctx.accounts.config.pause, ErrorCode::ProtocolPaused);
+
     // The stored mint parameters must be the mint accounts used for PDA
     // derivation — otherwise later handlers disagree about this market.
     require_keys_eq!(base_mint, ctx.accounts.base_mint.key(), ErrorCode::MintMismatch);
@@ -160,6 +164,48 @@ pub fn initialize_market(
         );
     }
 
+    // Funding clamp: fraction of notional per interval, scaled 1e6 (0
+    // disables). The initial rate is inert until the first processed order
+    // reprices it, but must still be sane.
+    require!(
+        funding_clamp >= 0 && funding_clamp <= crate::MAX_FUNDING_RATE_SCALED,
+        ErrorCode::InvalidMarginConfig
+    );
+    require!(
+        funding_rate
+            .checked_abs()
+            .map(|rate| rate <= crate::MAX_FUNDING_RATE_SCALED)
+            .unwrap_or(false),
+        ErrorCode::InvalidMarginConfig
+    );
+
+    // Risk caps are mandatory on new listings: a permissionless market may not
+    // opt out of the guardrail that protects the shared vault. A per-trader
+    // cap larger than the market cap is nonsensical.
+    require!(
+        max_open_interest > 0 && max_position_notional > 0,
+        ErrorCode::InvalidMarginConfig
+    );
+    require!(
+        max_position_notional <= max_open_interest,
+        ErrorCode::InvalidMarginConfig
+    );
+    let (oi_ceiling, position_ceiling) = if oracle_price_feed == Pubkey::default() {
+        (
+            crate::BOOK_MAX_OPEN_INTEREST_NOTIONAL,
+            crate::BOOK_MAX_POSITION_NOTIONAL,
+        )
+    } else {
+        (
+            crate::MAX_OPEN_INTEREST_NOTIONAL,
+            crate::MAX_POSITION_NOTIONAL,
+        )
+    };
+    require!(
+        max_open_interest <= oi_ceiling && max_position_notional <= position_ceiling,
+        ErrorCode::InvalidMarginConfig
+    );
+
     let mut bids_slab = ctx.accounts.bids.try_borrow_mut_data()?;
     let mut asks_slab = ctx.accounts.asks.try_borrow_mut_data()?;
     Slab::initialize(&mut bids_slab)?;
@@ -190,7 +236,7 @@ pub fn initialize_market(
     market.pair = pair;
     market.funding_rate = funding_rate;
     market.funding_clamp = funding_clamp;
-    market.funding_interval = 1;
+    market.funding_interval = crate::FUNDING_INTERVAL_HOURS; // hours
     market.last_funding_time = 0;
     market.cummulative_funding_rate = 0;
     market.current_funding_velocity = 0;
@@ -209,6 +255,9 @@ pub fn initialize_market(
     market.market_bump = ctx.bumps.market;
     market.max_leverage_bps = max_leverage_bps;
     market.circuit_breaker_bps = circuit_breaker_bps;
+    market.max_open_interest = max_open_interest;
+    market.max_position_notional = max_position_notional;
+    market.status = crate::MarketStatus::Active;
 
     Ok(())
 }

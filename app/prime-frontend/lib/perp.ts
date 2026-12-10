@@ -492,10 +492,15 @@ export async function fetchSnapshot(
       pair: market.pair as string,
       oraclePrice: Number(market.lastOraclePrice) / PRICE_SCALE,
       lastPrice: Number(market.lastPrice) / PRICE_SCALE,
-      openInterest: Number(market.openInterest) / ONE / PRICE_SCALE,
+      // On-chain OI is base quantity (1e6 = 1 base); express it as USD
+      // notional so it matches the market studio's position-scan view.
+      openInterest:
+        (Number(market.openInterest) / ONE) *
+        (Number(market.lastPrice) / PRICE_SCALE),
       initialMarginBps: Number(market.initialMarginRate),
       maintenanceBps: Number(market.maintainenceMargin),
-      fundingRate: Number(market.fundingRate) / 1e9,
+      // Fraction of notional per funding interval (scaled 1e6 on-chain).
+      fundingRate: Number(market.fundingRate) / 1e6,
       sequence: Number(market.sequence),
     },
     userAccount: userAccount
@@ -718,9 +723,10 @@ export async function withdraw(wallet: WalletLike, amountUsdc: number) {
   const program = getProgram(wallet);
   const { userAccount } = userPdas(wallet.publicKey);
   const ata = await getAta(wallet.publicKey);
-  await rpcWithRetry(() =>
+  const requested = Math.round(amountUsdc * ONE);
+  const sig: string = await rpcWithRetry(() =>
     program.methods
-      .withdrawCollateral(new BN(Math.round(amountUsdc * ONE)))
+      .withdrawCollateral(new BN(requested))
       .accounts({
       owner: wallet.publicKey,
       userAta: ata,
@@ -735,6 +741,24 @@ export async function withdraw(wallet: WalletLike, amountUsdc: number) {
     })
       .rpc()
   );
+
+  // The program can pay pro-rata when the vault is undercollateralised; the
+  // log line carries the exact payout. Older program versions log nothing
+  // and always paid in full, hence the fallback.
+  let payout = requested;
+  try {
+    const tx = await connection.getTransaction(sig, {
+      maxSupportedTransactionVersion: 0,
+      commitment: "confirmed",
+    });
+    for (const line of tx?.meta?.logMessages ?? []) {
+      const m = line.match(/withdraw: requested (\d+) payout (\d+)/);
+      if (m) payout = Number(m[2]);
+    }
+  } catch {
+    // Fall back to the requested amount; the balance refresh will tell.
+  }
+  return { requestedUsdc: requested / ONE, payoutUsdc: payout / ONE };
 }
 
 export async function getAta(owner: PublicKey) {

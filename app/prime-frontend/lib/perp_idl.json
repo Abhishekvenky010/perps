@@ -268,6 +268,7 @@
         },
         {
           "name": "config",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -310,6 +311,25 @@
           "name": "cranker",
           "writable": true,
           "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
         },
         {
           "name": "market",
@@ -514,6 +534,7 @@
         },
         {
           "name": "config",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -979,6 +1000,14 @@
         {
           "name": "circuit_breaker_bps",
           "type": "u64"
+        },
+        {
+          "name": "max_open_interest",
+          "type": "u64"
+        },
+        {
+          "name": "max_position_notional",
+          "type": "u64"
         }
       ]
     },
@@ -1160,6 +1189,7 @@
         },
         {
           "name": "config",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -1877,6 +1907,7 @@
         },
         {
           "name": "config",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -1911,6 +1942,602 @@
       "args": [
         {
           "name": "amount_to_withdraw",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "set_pause",
+      "discriminator": [
+        63,
+        32,
+        154,
+        2,
+        56,
+        103,
+        79,
+        45
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "paused",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "transfer_admin",
+      "discriminator": [
+        42,
+        242,
+        66,
+        106,
+        228,
+        10,
+        111,
+        156
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "new_admin",
+          "docs": [
+            "Must sign as well, so a typo cannot hand the protocol to an address",
+            "nobody controls. The handoff is atomic."
+          ],
+          "signer": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "set_liquidation_fee",
+      "discriminator": [
+        23,
+        215,
+        203,
+        90,
+        133,
+        247,
+        235,
+        183
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "fee_bps",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "migrate_market",
+      "docs": [
+        "Grow a Market account created before the risk-cap fields existed.",
+        "Idempotent; the new bytes are zeroed (Active status, unlimited caps)",
+        "and the admin can tune them with `set_market_caps`."
+      ],
+      "discriminator": [
+        201,
+        113,
+        181,
+        120,
+        217,
+        60,
+        109,
+        203
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "market",
+          "docs": [
+            "the Anchor discriminator and the current size before growing it, so it",
+            "can be resized even though the old bytes no longer decode as `Market`."
+          ],
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "set_market_caps",
+      "discriminator": [
+        179,
+        76,
+        150,
+        184,
+        182,
+        50,
+        244,
+        55
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "max_open_interest",
+          "type": "u64"
+        },
+        {
+          "name": "max_position_notional",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "set_market_status",
+      "discriminator": [
+        101,
+        175,
+        83,
+        107,
+        200,
+        141,
+        155,
+        182
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "status",
+          "type": {
+            "defined": {
+              "name": "MarketStatus"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_funding_config",
+      "docs": [
+        "Set a market's funding clamp (1e6-scaled fraction per interval, 0",
+        "disables) and funding interval in hours."
+      ],
+      "discriminator": [
+        111,
+        64,
+        14,
+        11,
+        16,
+        205,
+        41,
+        116
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "funding_clamp",
+          "type": "i64"
+        },
+        {
+          "name": "funding_interval_hours",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "migrate_config",
+      "docs": [
+        "Grow a legacy `GlobalConfig` account for the `uncovered_bad_debt`",
+        "field. Idempotent; the counter starts at 0."
+      ],
+      "discriminator": [
+        92,
+        131,
+        58,
+        105,
+        210,
+        154,
+        224,
+        193
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "admin",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "docs": [
+            "Anchor discriminator, the current size and the stored admin key",
+            "before growing it, so it can be resized even though the old bytes no",
+            "longer decode as `GlobalConfig`."
+          ],
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "set_uncovered_bad_debt",
+      "docs": [
+        "Set the uncovered-bad-debt counter to an absolute value (quote units)."
+      ],
+      "discriminator": [
+        170,
+        198,
+        84,
+        189,
+        82,
+        159,
+        33,
+        74
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "uncovered_bad_debt",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "apply_adl",
+      "docs": [
+        "ADL: haircut winning positions supplied as remaining accounts",
+        "(position + user account pairs) to absorb recorded uncovered bad",
+        "debt, bounded per-position by unrealized profit at the stored mark."
+      ],
+      "discriminator": [
+        10,
+        138,
+        29,
+        55,
+        10,
+        180,
+        169,
+        9
+      ],
+      "accounts": [
+        {
+          "name": "crank",
+          "docs": [
+            "Anyone may crank ADL; it pays the caller nothing and is bounded by",
+            "the on-chain uncovered-bad-debt counter."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "base_mint"
+              },
+              {
+                "kind": "account",
+                "path": "quote_mint"
+              }
+            ]
+          }
+        },
+        {
+          "name": "base_mint"
+        },
+        {
+          "name": "quote_mint"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "set_total_claims",
+      "docs": [
+        "Set the aggregate total-claims counter to an absolute value (quote",
+        "units). For seeding after migration / correcting measured drift."
+      ],
+      "discriminator": [
+        108,
+        96,
+        130,
+        197,
+        102,
+        26,
+        33,
+        94
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "total_claims",
           "type": "u64"
         }
       ]
@@ -2218,6 +2845,46 @@
       "code": 6043,
       "name": "BadDebt",
       "msg": "Bad debt: equity exhausted"
+    },
+    {
+      "code": 6044,
+      "name": "InsufficientVaultLiquidity",
+      "msg": "Vault does not hold enough tokens to pay this withdrawal"
+    },
+    {
+      "code": 6045,
+      "name": "ProtocolPaused",
+      "msg": "Protocol is paused: new exposure is disabled"
+    },
+    {
+      "code": 6046,
+      "name": "Unauthorized",
+      "msg": "Only the configured admin may perform this action"
+    },
+    {
+      "code": 6047,
+      "name": "MarketNotActive",
+      "msg": "Market is close-only: new exposure is disabled"
+    },
+    {
+      "code": 6048,
+      "name": "MaxOpenInterestExceeded",
+      "msg": "Order would exceed this market's open-interest cap"
+    },
+    {
+      "code": 6049,
+      "name": "MaxPositionExceeded",
+      "msg": "Order would exceed the per-trader position cap"
+    },
+    {
+      "code": 6050,
+      "name": "InvalidMarketAccount",
+      "msg": "Account is not the expected Market layout"
+    },
+    {
+      "code": 6051,
+      "name": "InvalidConfigAccount",
+      "msg": "Account is not the expected GlobalConfig layout"
     }
   ],
   "types": [
@@ -2273,6 +2940,29 @@
           {
             "name": "decimals",
             "type": "u8"
+          },
+          {
+            "name": "uncovered_bad_debt",
+            "docs": [
+              "Cumulative uncovered bad debt (quote units): the portion of",
+              "underwater-liquidation shortfalls the insurance fund could not absorb",
+              "after keeper fees. Incremented in `liquidate_position`; the bound a",
+              "future ADL increment draws down. Zero-filled by `migrate_config` on",
+              "legacy accounts \u2014 seed it from `scripts/solvency.ts` if legacy",
+              "uncovered debt exists."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "total_claims",
+            "docs": [
+              "\u03a3 `UserAccount.total_collateral` over all users, maintained",
+              "incrementally at every total-collateral mutation site. The",
+              "denominator for pro-rata withdrawals; verify with",
+              "`scripts/solvency.ts` (drift check vs off-chain sum). Seeded at",
+              "migration from the off-chain sum."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -2412,6 +3102,34 @@
               "this many bps in a single observation. 0 disables the breaker."
             ],
             "type": "u64"
+          },
+          {
+            "name": "max_open_interest",
+            "docs": [
+              "Maximum total open interest, in quote units (USDC, 6 decimals).",
+              "0 means \"unlimited\" and is only used by accounts migrated from the",
+              "pre-cap layout; new listings must set a positive cap."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "max_position_notional",
+            "docs": [
+              "Maximum absolute notional a single trader may hold in this market,",
+              "in quote units (USDC, 6 decimals). 0 means unlimited."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "status",
+            "docs": [
+              "Listing lifecycle. New listings start `Active`."
+            ],
+            "type": {
+              "defined": {
+                "name": "MarketStatus"
+              }
+            }
           }
         ]
       }
@@ -2635,6 +3353,27 @@
           {
             "name": "bump",
             "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketStatus",
+      "docs": [
+        "Lifecycle of a listing.",
+        "",
+        "`CloseOnly` stops *new* orders from being accepted while leaving the",
+        "existing book, settlements and position closes untouched. Admins pair it",
+        "with the global `pause` when they need to halt matching entirely."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Active"
+          },
+          {
+            "name": "CloseOnly"
           }
         ]
       }

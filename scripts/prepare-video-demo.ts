@@ -179,7 +179,7 @@ async function main() {
         "PRDX-PERP",
         PublicKey.default,
         new BN(0),
-        new BN(1_000_000_000),
+        new BN(10_000),
         new BN(5_000),
         new BN(500),
         baseMint,
@@ -187,7 +187,9 @@ async function main() {
         new BN(1),
         new BN(1),
         new BN(20_000),
-        new BN(2_000)
+        new BN(2_000),
+        new BN(250_000_000_000), // $250k open-interest cap
+        new BN(25_000_000_000) // $25k per-trader cap
       )
       .accounts({
         signer: payer.publicKey,
@@ -237,7 +239,7 @@ async function main() {
     await send(() =>
       program.methods
         .consumeEvents(new BN(16))
-        .accounts({ cranker: payer.publicKey, market: prdxMarket, eventQueue: prdxEvents, baseMint, quoteMint })
+        .accounts({ cranker: payer.publicKey, config: pda.config(), market: prdxMarket, eventQueue: prdxEvents, baseMint, quoteMint })
         .remainingAccounts(remaining)
         .rpc()
     );
@@ -404,6 +406,7 @@ async function main() {
       .consumeEvents(new BN(16))
       .accounts({
         cranker: payer.publicKey,
+        config: pda.config(),
         market: SOL_MARKET,
         eventQueue: pda.eventQueue(SOL_MARKET),
         baseMint: SOL_BASE,

@@ -4,14 +4,22 @@ use bytemuck::checked::try_from_bytes;
 
 use crate::{
     error::ErrorCode, CANCEL_EVENT, CancelEventPod, EventQueueAccount, FILL_EVENT, FillEventPod,
-    FUNDING_SCALE, Market, OpenOrdersAccount, OrderStatus, PositionStatus, UserAccount,
+    GlobalConfig, Market, OpenOrdersAccount, OrderStatus, PositionStatus, UserAccount,
     UserPosition,
 };
+use crate::risk::long_delta;
 
 #[derive(Accounts)]
 pub struct ConsumeEvents<'info> {
     #[account(mut)]
     pub cranker: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [b"config"],
+        bump = config.config_bump,
+    )]
+    pub config: Account<'info, GlobalConfig>,
 
     #[account(
         mut,
@@ -43,28 +51,13 @@ pub fn consume_event<'info>(
     max_events: u64,
 ) -> Result<()> {
     let mut event_queue = ctx.accounts.event_queue.load_mut()?;
+    let config = &mut ctx.accounts.config;
     let market = &mut ctx.accounts.market;
     let clock = Clock::get()?;
     let current_ts = clock.unix_timestamp as i128;
 
     // Advance the funding index up to "now" before settling any fills.
-    if market.last_funding_time == 0 {
-        market.last_funding_time = current_ts;
-    }
-    let elapsed_time = current_ts
-        .checked_sub(market.last_funding_time)
-        .unwrap_or(0);
-    if elapsed_time > 0 {
-        let funding_added = market
-            .current_funding_velocity
-            .checked_mul(elapsed_time)
-            .ok_or(error!(ErrorCode::MultiplicationError))?;
-        market.cummulative_funding_rate = market
-            .cummulative_funding_rate
-            .checked_add(funding_added)
-            .ok_or(error!(ErrorCode::AdditionOverflow))?;
-        market.last_funding_time = current_ts;
-    }
+    market.advance_funding_index(current_ts)?;
 
     let market_key = market.key();
     let limit = std::cmp::min(event_queue.header.count, max_events);
@@ -86,8 +79,8 @@ pub fn consume_event<'info>(
                 let taker_pk = Pubkey::new_from_array(fill.taker);
 
                 // Settle accrued funding before the position changes.
-                settle_funding(ctx.remaining_accounts, market, &market_key, maker_pk)?;
-                settle_funding(ctx.remaining_accounts, market, &market_key, taker_pk)?;
+                settle_funding(ctx.remaining_accounts, market, &market_key, maker_pk, config)?;
+                settle_funding(ctx.remaining_accounts, market, &market_key, taker_pk, config)?;
 
                 // taker_side == 0 (BID) => taker bought (long), maker sold (short).
                 let taker_is_short = fill.taker_side == 1;
@@ -114,7 +107,21 @@ pub fn consume_event<'info>(
                     fill.quantity,
                 )?;
 
-                apply_fill(
+                // A fill must not mint collateral. If the losing side cannot
+                // cover its whole loss, only pay the winner what the loser
+                // actually had — the rest is bad debt, not a vault subsidy.
+                let (maker_profit_cap, taker_profit_cap) = profit_caps(
+                    ctx.remaining_accounts,
+                    &market_key,
+                    maker_pk,
+                    taker_pk,
+                    fill.quantity,
+                    fill.price,
+                    maker_is_short,
+                    taker_is_short,
+                )?;
+
+                let maker_oi_delta = apply_fill(
                     ctx.remaining_accounts,
                     &market_key,
                     maker_pk,
@@ -122,9 +129,12 @@ pub fn consume_event<'info>(
                     fill.price,
                     maker_is_short,
                     maker_margin,
+                    maker_profit_cap,
+                    config,
                 )?;
+                market.apply_open_interest(maker_oi_delta);
 
-                apply_fill(
+                let taker_oi_delta = apply_fill(
                     ctx.remaining_accounts,
                     &market_key,
                     taker_pk,
@@ -132,7 +142,10 @@ pub fn consume_event<'info>(
                     fill.price,
                     taker_is_short,
                     taker_margin,
+                    taker_profit_cap,
+                    config,
                 )?;
+                market.apply_open_interest(taker_oi_delta);
 
                 msg!("filled: price {} qty {}", fill.price, fill.quantity);
             }
@@ -262,7 +275,105 @@ fn release_order_margin<'info>(
     Ok(margin_release)
 }
 
-/// Apply a fill to a user's position.
+/// Realised PnL one side of a fill would produce, without mutating anything.
+/// Mirrors the maths in `apply_fill`.
+fn preview_realized_pnl(position: &UserPosition, qty: u64, price: u64, is_short: bool) -> i128 {
+    let old_qty = position.quantity;
+    let delta: i128 = if is_short {
+        -(qty as i128)
+    } else {
+        qty as i128
+    };
+    if old_qty == 0 || (old_qty > 0) == (delta > 0) {
+        return 0;
+    }
+    let closed = old_qty.unsigned_abs().min(qty);
+    let old_sign: i128 = if old_qty > 0 { 1 } else { -1 };
+    ((price as i128) - position.avg_entry_price as i128)
+        .saturating_mul(old_sign)
+        .saturating_mul(closed as i128)
+        / crate::PRICE_SCALE
+}
+
+fn read_position<'info>(
+    remaining: &'info [AccountInfo<'info>],
+    market_key: &Pubkey,
+    owner_pk: Pubkey,
+) -> Result<Account<'info, UserPosition>> {
+    let (position_pda, _) = Pubkey::find_program_address(
+        &[b"user_position", owner_pk.as_ref(), market_key.as_ref()],
+        &crate::ID,
+    );
+    let info = find_account(remaining, position_pda).ok_or(error!(ErrorCode::OrderNotFound))?;
+    Account::<UserPosition>::try_from(info)
+}
+
+fn read_total_collateral<'info>(
+    remaining: &'info [AccountInfo<'info>],
+    owner_pk: Pubkey,
+) -> Result<u64> {
+    let (pda, _) = Pubkey::find_program_address(&[b"user_account", owner_pk.as_ref()], &crate::ID);
+    let info = find_account(remaining, pda).ok_or(error!(ErrorCode::UserAccountNotFound))?;
+    let ua = Account::<UserAccount>::try_from(info)?;
+    Ok(ua.total_collateral)
+}
+
+/// Cap the payout of a profitable side when its losing counterparty cannot
+/// cover the full loss.
+///
+/// A normal fill is left untouched (returning `i128::MAX`). Only an insolvent
+/// loser — the exact shape of the book-mark drain — reduces the winner's
+/// credit to the collateral the loser actually has. The uncovered remainder is
+/// bad debt: it is simply not paid, so the shared vault cannot be drained by
+/// repeatedly printing book-market profit.
+fn profit_caps<'info>(
+    remaining: &'info [AccountInfo<'info>],
+    market_key: &Pubkey,
+    maker_pk: Pubkey,
+    taker_pk: Pubkey,
+    qty: u64,
+    price: u64,
+    maker_is_short: bool,
+    taker_is_short: bool,
+) -> Result<(i128, i128)> {
+    let maker_position = read_position(remaining, market_key, maker_pk)?;
+    let maker_pnl = preview_realized_pnl(&maker_position, qty, price, maker_is_short);
+    let taker_position = read_position(remaining, market_key, taker_pk)?;
+    let taker_pnl = preview_realized_pnl(&taker_position, qty, price, taker_is_short);
+
+    let mut maker_cap = i128::MAX;
+    let mut taker_cap = i128::MAX;
+
+    if maker_pnl > 0 && taker_pnl < 0 {
+        let cover = read_total_collateral(remaining, taker_pk)?;
+        if let Some(cap) = insolvent_profit_cap(maker_pnl, taker_pnl, cover) {
+            msg!("bad debt: maker profit capped at {} (taker loss {})", cap, taker_pnl);
+            maker_cap = cap;
+        }
+    } else if taker_pnl > 0 && maker_pnl < 0 {
+        let cover = read_total_collateral(remaining, maker_pk)?;
+        if let Some(cap) = insolvent_profit_cap(taker_pnl, maker_pnl, cover) {
+            msg!("bad debt: taker profit capped at {} (maker loss {})", cap, maker_pnl);
+            taker_cap = cap;
+        }
+    }
+
+    Ok((maker_cap, taker_cap))
+}
+
+/// A profitable side may be paid in full unless the losing side's loss exceeds
+/// the collateral it actually holds. In that case the payout is capped at the
+/// collateral available; the rest is bad debt and must not be minted.
+fn insolvent_profit_cap(winner_pnl: i128, loser_pnl: i128, loser_collateral: u64) -> Option<i128> {
+    if winner_pnl > 0 && loser_pnl < 0 && loser_pnl.unsigned_abs() > loser_collateral as u128 {
+        Some(loser_collateral as i128)
+    } else {
+        None
+    }
+}
+
+/// Apply a fill to a user's position, returning the change in total long open
+/// interest so the caller can fold it into `Market::open_interest`.
 fn apply_fill<'info>(
     remaining: &'info [AccountInfo<'info>],
     market_key: &Pubkey,
@@ -271,7 +382,9 @@ fn apply_fill<'info>(
     price: u64,
     is_short: bool,
     margin_delta: u64,
-) -> Result<()> {
+    profit_cap: i128,
+    config: &mut GlobalConfig,
+) -> Result<i128> {
     let (position_pda, _) = Pubkey::find_program_address(
         &[b"user_position", owner_pk.as_ref(), market_key.as_ref()],
         &crate::ID,
@@ -326,7 +439,7 @@ fn apply_fill<'info>(
         let closed = old_abs.min(qty);
         let old_sign: i128 = if old_qty > 0 { 1 } else { -1 };
 
-        let realized_pnl = (price as i128)
+        let mut realized_pnl = (price as i128)
             .checked_sub(position.avg_entry_price as i128)
             .ok_or(error!(ErrorCode::SubtractionUnderFlow))?
             .checked_mul(old_sign)
@@ -335,6 +448,11 @@ fn apply_fill<'info>(
             .ok_or(error!(ErrorCode::MultiplicationError))?
             .checked_div(crate::PRICE_SCALE)
             .ok_or(error!(ErrorCode::DivisonUnderFlow))?;
+
+        // Never pay a winner more than the losing side could actually cover.
+        if realized_pnl > 0 {
+            realized_pnl = realized_pnl.min(profit_cap);
+        }
 
         // Release the *position's* margin pro-rata, not the incoming order's
         // margin. A reducing order can have more margin locked than the
@@ -368,6 +486,7 @@ fn apply_fill<'info>(
                 owner_pk,
                 position.collateral as i128 + realized_pnl + excess_margin as i128,
                 realized_pnl,
+                config,
             )?;
             position.collateral = residual_margin;
             position.avg_entry_price = price;
@@ -390,6 +509,7 @@ fn apply_fill<'info>(
                 owner_pk,
                 released_margin as i128 + margin_delta as i128 + realized_pnl,
                 realized_pnl,
+                config,
             )?;
         }
     }
@@ -402,7 +522,7 @@ fn apply_fill<'info>(
 
     position.exit(&crate::ID)?;
 
-    Ok(())
+    Ok(long_delta(old_qty, new_qty))
 }
 
 fn debit_locked<'info>(
@@ -440,8 +560,10 @@ fn credit_user_account<'info>(
     owner_pk: Pubkey,
     available_delta: i128,
     total_delta: i128,
+    config: &mut GlobalConfig,
 ) -> Result<()> {
     with_user_account(remaining, owner_pk, |ua| {
+        let total_before = ua.total_collateral;
         ua.available_collateral = (ua.available_collateral as i128)
             .checked_add(available_delta)
             .ok_or(error!(ErrorCode::AdditionOverflow))?
@@ -450,6 +572,11 @@ fn credit_user_account<'info>(
             .checked_add(total_delta)
             .ok_or(error!(ErrorCode::AdditionOverflow))?
             .max(0) as u64;
+        // Fold the *actual* applied delta (post-clamp) into the aggregate
+        // claims counter so it tracks Σ total_collateral exactly.
+        let actual_delta = ua.total_collateral as i128 - total_before as i128;
+        config.total_claims =
+            crate::risk::apply_claims_delta(config.total_claims, actual_delta);
         Ok(())
     })
 }
@@ -481,6 +608,7 @@ pub fn settle_funding<'info>(
     market: &Market,
     market_key: &Pubkey,
     user_pk: Pubkey,
+    config: &mut GlobalConfig,
 ) -> Result<()> {
     let (expected_pda, _) = Pubkey::find_program_address(
         &[b"user_position", user_pk.as_ref(), market_key.as_ref()],
@@ -494,29 +622,77 @@ pub fn settle_funding<'info>(
 
     let mut position = Account::<UserPosition>::try_from(position_info)?;
 
-    let diff = market
-        .cummulative_funding_rate
-        .checked_sub(position.last_cumulative_funding_rate)
-        .unwrap_or(0);
-
-    // Longs pay when the index rises; shorts receive.
-    let payment = diff
-        .checked_mul(position.quantity as i128)
-        .ok_or(error!(ErrorCode::MultiplicationError))?
-        / FUNDING_SCALE;
-
-    if payment > 0 {
-        let pay = (payment as u64).min(position.collateral);
-        position.collateral = position.collateral.saturating_sub(pay);
-    } else if payment < 0 {
-        position.collateral = position
-            .collateral
-            .saturating_add(payment.unsigned_abs() as u64);
-    }
-
-    position.last_cumulative_funding_rate = market.cummulative_funding_rate;
-
+    // Settle against position collateral, then mirror the exact delta into
+    // `total_collateral`. Skipping the mirror (the previous behaviour) left
+    // funding payers with phantom total claims and receivers understated, so
+    // the fill profit-cap read a corrupted cover number.
+    let total_delta = position.settle_funding(market.cummulative_funding_rate);
     position.exit(&crate::ID)?;
 
+    if total_delta != 0 {
+        credit_user_account(remaining_accounts, user_pk, 0, total_delta, config)?;
+    }
+
     Ok(())
+}
+
+#[cfg(test)]
+mod oi_tests {
+    use crate::risk::long_delta;
+
+    #[test]
+    fn opening_a_position_adds_open_interest() {
+        // Buyer goes flat -> long 10; seller goes flat -> short 10.
+        assert_eq!(long_delta(0, 10) + long_delta(0, -10), 10);
+    }
+
+    #[test]
+    fn reducing_positions_removes_open_interest() {
+        // Buyer was short 5 and buys 3 (short -> 2); seller was long 10 and sells 3 (10 -> 7).
+        assert_eq!(long_delta(-5, -2) + long_delta(10, 7), -3);
+    }
+
+    #[test]
+    fn transfer_between_holders_keeps_open_interest_flat() {
+        // An existing long sells 3 to a new long buyer: no new exposure.
+        assert_eq!(long_delta(10, 7) + long_delta(0, 3), 0);
+    }
+
+    #[test]
+    fn flipping_through_zero_updates_each_side() {
+        // Short 2 flips to long 3; counterpart long 3 flips to short 2.
+        assert_eq!(long_delta(-2, 3) + long_delta(3, -2), 0);
+        // Long 2 flips to short 3 (sells 5); a flat buyer takes the 5.
+        assert_eq!(long_delta(2, -3) + long_delta(0, 5), 3);
+    }
+}
+
+#[cfg(test)]
+mod profit_cap_tests {
+    use super::insolvent_profit_cap;
+
+    #[test]
+    fn solvent_loser_pays_the_winner_in_full() {
+        // Winner +100, loser -100 with 100 collateral: fully covered.
+        assert_eq!(insolvent_profit_cap(100, -100, 100), None);
+    }
+
+    #[test]
+    fn undercollateralised_loser_caps_the_winner() {
+        // The drain shape: winner +100, loser -100 but only 5 collateral.
+        assert_eq!(insolvent_profit_cap(100, -100, 5), Some(5));
+    }
+
+    #[test]
+    fn loser_with_zero_collateral_pays_nothing() {
+        assert_eq!(insolvent_profit_cap(100, -100, 0), Some(0));
+    }
+
+    #[test]
+    fn no_cap_when_there_is_no_profitable_side() {
+        // Both losing, or both winning: no cross-subsidy decision to make.
+        assert_eq!(insolvent_profit_cap(-10, -10, 5), None);
+        assert_eq!(insolvent_profit_cap(10, 10, 5), None);
+        assert_eq!(insolvent_profit_cap(10, 0, 0), None);
+    }
 }

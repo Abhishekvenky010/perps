@@ -46,6 +46,12 @@ export type MarketMeta = {
   maxLeverageBps: number;
   /** Circuit-breaker band in bps (0 disables). */
   circuitBreakerBps: number;
+  /** On-chain open-interest cap in USDC (0 = unlimited legacy account). */
+  maxOpenInterestUsd: number;
+  /** On-chain per-trader notional cap in USDC (0 = unlimited). */
+  maxPositionUsd: number;
+  /** True when the market no longer accepts new exposure. */
+  closeOnly: boolean;
   lastPrice: number;
   lastOraclePrice: number;
   sequence: number;
@@ -120,10 +126,10 @@ export const CANONICAL_MARKET = devnet.market;
 
 /**
  * Allocated size of a Market account on the current layout (8-byte
- * discriminator + 409-byte struct). Legacy 401-byte accounts from before the
- * sandbox fields are filtered out rather than failing the whole decode.
+ * discriminator + 426-byte struct, including the risk-cap fields). Legacy
+ * accounts must be grown with `migrate_market` before they show up here.
  */
-export const MARKET_ACCOUNT_SIZE = 417;
+export const MARKET_ACCOUNT_SIZE = 434;
 
 function metaFromAccount(publicKey: PublicKey, a: any): MarketMeta {
   const feedId = Buffer.from((a.oraclePriceFeed as PublicKey).toBytes()).toString(
@@ -148,10 +154,20 @@ function metaFromAccount(publicKey: PublicKey, a: any): MarketMeta {
     maintenanceBps: Number(a.maintainenceMargin),
     maxLeverageBps: Number(a.maxLeverageBps),
     circuitBreakerBps: Number(a.circuitBreakerBps),
+    maxOpenInterestUsd: Number(a.maxOpenInterest ?? 0) / 1e6,
+    maxPositionUsd: Number(a.maxPositionNotional ?? 0) / 1e6,
+    closeOnly: isCloseOnly(a.status),
     lastPrice: Number(a.lastPrice) / 1e9,
     lastOraclePrice: Number(a.lastOraclePrice) / 1e9,
     sequence: Number(a.sequence),
   };
+}
+
+/** Anchor decodes fieldless enums as `{ active: {} }`; tolerate raw strings. */
+function isCloseOnly(status: unknown): boolean {
+  if (!status) return false;
+  if (typeof status === "string") return status === "closeOnly";
+  return Object.prototype.hasOwnProperty.call(status, "closeOnly");
 }
 
 /**

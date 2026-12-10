@@ -19,6 +19,8 @@
  *   MAINT_BPS     maintenance margin, bps (default 500 = 5%)
  *   MAX_LEV_BPS   sandbox leverage cap (default 20000 = 2x)
  *   BREAKER_BPS   max price move per step (default 1000 = 10%)
+ *   MAX_OI_USD    open-interest cap in USDC (default 1,000,000)
+ *   MAX_POS_USD   per-trader notional cap in USDC (default 100,000)
  */
 import { PublicKey } from "@solana/web3.js";
 import { writeFileSync } from "node:fs";
@@ -54,6 +56,12 @@ const INITIAL_BPS = BigInt(process.env.INITIAL_BPS ?? "5000");
 const MAINT_BPS = BigInt(process.env.MAINT_BPS ?? "500");
 const MAX_LEV_BPS = BigInt(process.env.MAX_LEV_BPS ?? "20000");
 const BREAKER_BPS = BigInt(process.env.BREAKER_BPS ?? "1000");
+// On-chain caps are quote units (6 decimals). Book-priced listings have a
+// tighter hard ceiling on-chain, so default to it.
+const defaultOiUsd = BOOK_PRICED ? 250_000n : 1_000_000n;
+const defaultPosUsd = BOOK_PRICED ? 25_000n : 100_000n;
+const MAX_OI = BigInt(process.env.MAX_OI_USD ?? defaultOiUsd.toString()) * 1_000_000n;
+const MAX_POS = BigInt(process.env.MAX_POS_USD ?? defaultPosUsd.toString()) * 1_000_000n;
 const slug = PAIR.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const BASE_KEY = process.env.BASE_KEY ?? `keys/devnet-${slug}-base.json`;
 const BASE_MINT = process.env.BASE_MINT;
@@ -105,7 +113,7 @@ async function main() {
         PAIR,
         new PublicKey(Buffer.from(FEED_ID, "hex")),
         new BN(0),
-        new BN(1_000_000_000),
+        new BN(10_000),
         new BN(INITIAL_BPS.toString()),
         new BN(MAINT_BPS.toString()),
         baseMint,
@@ -113,7 +121,9 @@ async function main() {
         new BN(1),
         new BN(1),
         new BN(MAX_LEV_BPS.toString()),
-        new BN(BREAKER_BPS.toString())
+        new BN(BREAKER_BPS.toString()),
+        new BN(MAX_OI.toString()),
+        new BN(MAX_POS.toString())
       )
       .accounts({
         signer: payer.publicKey,

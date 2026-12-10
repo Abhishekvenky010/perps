@@ -103,6 +103,8 @@ pub fn place_perp_order(
     order_type: OrderType,
     client_order_id: u64,
 ) -> Result<()> {
+    require!(!ctx.accounts.config.pause, ErrorCode::ProtocolPaused);
+
     require!(quantity > 0, ErrorCode::InvalidOrderQuantity);
     // Quantity is later cast to i64 for notional/fill math. Cap it at the
     // i64 range so a huge u64 quantity cannot wrap to a tiny/negative
@@ -146,6 +148,52 @@ pub fn place_perp_order(
     let user_account = &mut ctx.accounts.user_account;
     let market = &mut ctx.accounts.market;
     let user_position = &mut ctx.accounts.user_position;
+
+    // Risk guardrails are evaluated before any state moves. `position_after`
+    // assumes the whole order fills, which is the worst case for both caps.
+    let signed_qty: i64 = match side {
+        OrderSide::BID => quantity as i64,
+        OrderSide::ASK => 0i64
+            .checked_sub(quantity as i64)
+            .ok_or(error!(ErrorCode::MathError))?,
+    };
+    let position_before = user_position.quantity;
+    let position_after = position_before
+        .checked_add(signed_qty)
+        .ok_or(error!(ErrorCode::MathError))?;
+
+    // Close-only listings accept only orders that shrink this trader's
+    // exposure. Resting orders placed while active can still drain; use the
+    // global pause to stop matching entirely.
+    if !market.is_active() {
+        require!(
+            risk::is_reducing(position_before, position_after),
+            ErrorCode::MarketNotActive
+        );
+    }
+
+    // Per-trader notional cap. Zero means unlimited, which only happens on
+    // accounts migrated from the pre-cap layout until the admin tunes them.
+    require!(
+        !risk::exceeds_position_cap(
+            position_after,
+            mark,
+            market.max_position_notional
+        )?,
+        ErrorCode::MaxPositionExceeded
+    );
+
+    // Open-interest cap. Charge the worst-case long-interest increase from
+    // this order; reducing orders can never add OI and always pass.
+    require!(
+        !risk::exceeds_oi_cap(
+            market.open_interest,
+            risk::long_delta(position_before, position_after),
+            mark,
+            market.max_open_interest
+        )?,
+        ErrorCode::MaxOpenInterestExceeded
+    );
 
     // Limit orders conventionally improve on the mark; guard against obviously
     // bogus prices that could otherwise be used to open with no margin.

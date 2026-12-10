@@ -219,34 +219,21 @@ pub fn process_request(ctx:Context<ProcessRequest>,pair:String)->Result<()>{
         None => return Ok(())
     };
 
+    // Pause halts new exposure only. Cancels and liquidations must still
+    // clear so users can pull orders and keepers can de-risk during a halt.
+    if ctx.accounts.config.pause && taker_order.request_type == OPEN {
+        return Err(error!(ErrorCode::ProtocolPaused));
+    }
+
     require_keys_eq!(taker_order.user, open_orders_account.owner, ErrorCode::InvalidOwner);
     require_keys_eq!(open_orders_account.market, market.key());
 
     let clock = Clock::get()?;
     let current_ts = clock.unix_timestamp as i128;
 
-    // First request ever: anchor the funding clock.
-    if market.last_funding_time == 0 {
-        market.last_funding_time = current_ts;
-    }
-
-    let time_elapsed = current_ts
-        .checked_sub(market.last_funding_time)
-        .unwrap_or(0);
-
-    if time_elapsed > 0 {
-        let funding_added = market
-            .current_funding_velocity
-            .checked_mul(time_elapsed)
-            .ok_or(error!(ErrorCode::MathError))?;
-        market.cummulative_funding_rate = market
-            .cummulative_funding_rate
-            .checked_add(funding_added)
-            .ok_or(error!(ErrorCode::AdditionOverflow))?;
-
-        // Advance the funding clock so the same interval is never charged twice.
-        market.last_funding_time = current_ts;
-    }
+    // Advance the funding index to now at the previously quoted velocity
+    // before matching; the new velocity is quoted at the end of the handler.
+    market.advance_funding_index(current_ts)?;
 
     // Read the mark before matching so the sandbox circuit breaker can reject
     // a fill. Only new exposure is halted: cancels and liquidations must always
@@ -349,19 +336,28 @@ pub fn process_request(ctx:Context<ProcessRequest>,pair:String)->Result<()>{
 
     request_queue.pop()?;
 
-    // Funding is priced off the live Pyth mark versus the last traded price.
-    // Book-priced markets have no oracle observation to record; `last_price`
-    // is advanced by every fill in `process_fill`.
-    if !is_book_priced && taker_order.request_type == OPEN {
+    // Reprice funding off the live Pyth mark versus the last traded price.
+    // Longs pay while the perp trades above the mark and receive while it
+    // trades below; the stored clamp (hard-bounded in `risk`) caps the rate.
+    // Book-priced markets have no external reference, so funding stays at
+    // zero there. Cancels/liquidations leave the velocity untouched so the
+    // index keeps accruing at the last quoted rate.
+    if is_book_priced {
+        market.funding_rate = 0;
+        market.current_funding_velocity = 0;
+    } else if taker_order.request_type == OPEN {
         market.last_oracle_price = oracle_price;
+        market.funding_rate = risk::funding_rate_from_premium(
+            oracle_price,
+            market.last_price,
+            market.funding_clamp,
+        );
+        market.current_funding_velocity = risk::funding_velocity(
+            market.funding_rate,
+            oracle_price,
+            market.funding_interval,
+        );
     }
-
-    // Funding accrual is intentionally disabled in this build. The original
-    // premium-based velocity mixed raw price units with a 1e9 scale, so the
-    // funding index grew by ~1e13 per second and swamped position collateral.
-    // Re-enable once the index is defined over notional rather than price.
-    market.funding_rate = 0;
-    market.current_funding_velocity = 0;
 
     Ok(())
 }

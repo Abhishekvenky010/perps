@@ -37,7 +37,7 @@ const DRY = process.env.LIQ_DRY === "1";
 const PRICE_SCALE = 1_000_000_000;
 const ONE = 1_000_000;
 const BPS = 10_000;
-const MARKET_ACCOUNT_SIZE = 417;
+const MARKET_ACCOUNT_SIZE = 434;
 
 const log = (...a: unknown[]) => console.log(`[liq]`, ...a);
 const fmt = (n: number, d = 2) =>

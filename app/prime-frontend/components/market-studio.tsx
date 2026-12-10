@@ -51,7 +51,12 @@ function ListingCard({
   circuitBreakerBps: number;
   sandbox: boolean;
 }) {
-  const capacity = feedCapacity(meta.feedId);
+  // Prefer the on-chain guardrail once it is configured; fall back to the
+  // catalogue estimate for legacy accounts migrated with zero caps.
+  const capacity =
+    meta.maxOpenInterestUsd > 0
+      ? meta.maxOpenInterestUsd
+      : feedCapacity(meta.feedId);
   const used = capacity > 0 ? Math.min(100, (openInterest / capacity) * 100) : 0;
   return (
     <div className="pp-card flex flex-col p-5">
@@ -72,6 +77,11 @@ function ListingCard({
             {meta.bookPriced && (
               <span className="rounded bg-[#8f7bff]/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.08em] text-[#b9a8ff]">
                 book
+              </span>
+            )}
+            {meta.closeOnly && (
+              <span className="rounded bg-[#ff5c5c]/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.08em] text-[#ff8f8f]">
+                close-only
               </span>
             )}
           </div>

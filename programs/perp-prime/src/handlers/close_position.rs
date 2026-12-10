@@ -46,6 +46,7 @@ pub struct ClosePosition<'info> {
     pub base_mint: InterfaceAccount<'info, Mint>,
 
     #[account(
+        mut,
         seeds = [b"config"],
         bump = config.config_bump,
     )]
@@ -66,6 +67,9 @@ pub fn close_position(ctx: Context<ClosePosition>) -> Result<()> {
     let market = &mut ctx.accounts.market;
     let position = &mut ctx.accounts.user_position;
     let user_account = &mut ctx.accounts.user_account;
+    // Actual total_claims delta for the aggregate counter, measured across
+    // the funding settlement + close accounting below (clamps included).
+    let total_before = user_account.total_collateral;
 
     require!(position.quantity != 0, ErrorCode::NothingToClose);
 
@@ -84,13 +88,38 @@ pub fn close_position(ctx: Context<ClosePosition>) -> Result<()> {
         mark
     };
 
+    // Settle accrued funding before sizing the payout: closing must not be a
+    // way to dodge a funding payment (or forfeit a receipt). The delta is
+    // mirrored into total_collateral; the accounting below then removes the
+    // post-settlement position collateral exactly as before.
+    market.advance_funding_index(Clock::get()?.unix_timestamp as i128)?;
+    let funding_delta = position.settle_funding(market.cummulative_funding_rate);
+    if funding_delta != 0 {
+        user_account.total_collateral = (user_account.total_collateral as i128)
+            .checked_add(funding_delta)
+            .ok_or(error!(ErrorCode::AdditionOverflow))?
+            .max(0) as u64;
+    }
+
     let notional = risk::notional(position.quantity, mark)?;
-    let pnl = risk::unrealized_pnl(position.quantity, position.avg_entry_price, mark)?;
+    let unrealized_pnl = risk::unrealized_pnl(position.quantity, position.avg_entry_price, mark)?;
+    let pnl = settle_pnl(is_book_priced, unrealized_pnl);
+    if pnl != unrealized_pnl {
+        msg!(
+            "book-priced close: {} of profit not realised; exit through the book to take it",
+            unrealized_pnl - pnl
+        );
+    }
 
     let equity = risk::equity(position.collateral, pnl)?;
     let returned: u64 = if equity > 0 { equity as u64 } else { 0 };
 
     let released_collateral = position.collateral;
+
+    // Closing the position removes its contribution to one-sided open
+    // interest. A short close leaves long OI unchanged, which `long_delta`
+    // handles by construction.
+    market.apply_open_interest(risk::long_delta(position.quantity, 0));
 
     // Saturating: a prior gap loss may have clamped total_collateral to 0
     // while this position still holds collateral; closing (or being
@@ -104,6 +133,10 @@ pub fn close_position(ctx: Context<ClosePosition>) -> Result<()> {
         .available_collateral
         .checked_add(returned)
         .ok_or(error!(ErrorCode::AdditionOverflow))?;
+    ctx.accounts.config.total_claims = risk::apply_claims_delta(
+        ctx.accounts.config.total_claims,
+        user_account.total_collateral as i128 - total_before as i128,
+    );
 
     position.quantity = 0;
     position.collateral = 0;
@@ -131,4 +164,41 @@ pub struct PositionClosed {
     pub notional: u64,
     pub pnl: i64,
     pub returned: u64,
+}
+
+/// PnL a synchronous close may settle.
+///
+/// Book-priced markets mark at `last_price`, which a trade can walk. Realising
+/// a profit from that price is how the shared vault was drained, so a
+/// synchronous close only passes through losses. Winning positions must exit
+/// through the book, where `consume_event::profit_caps` bounds the payout by
+/// the counterparty's collateral. Oracle-priced markets settle in full: their
+/// mark cannot be moved by a cheap trade.
+fn settle_pnl(is_book_priced: bool, pnl: i128) -> i128 {
+    if is_book_priced && pnl > 0 {
+        0
+    } else {
+        pnl
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::settle_pnl;
+
+    #[test]
+    fn book_market_close_cannot_realise_profit() {
+        assert_eq!(settle_pnl(true, 1_000), 0);
+    }
+
+    #[test]
+    fn book_market_close_still_charges_losses() {
+        assert_eq!(settle_pnl(true, -1_000), -1_000);
+    }
+
+    #[test]
+    fn oracle_market_close_realises_pnl_in_full() {
+        assert_eq!(settle_pnl(false, 1_000), 1_000);
+        assert_eq!(settle_pnl(false, -1_000), -1_000);
+    }
 }

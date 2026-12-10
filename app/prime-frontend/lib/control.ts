@@ -87,6 +87,8 @@ export type ControlSnapshot = {
     maintenanceBps: number;
     initialBps: number;
     liquidationFeeBps: number;
+    /** Cumulative uncovered bad debt (USDC), ADL bound. */
+    uncoveredBadDebt: number;
     lastPrice: number;
     sequence: number;
     openInterest: number;
@@ -98,6 +100,8 @@ export type ControlSnapshot = {
     insurance: number;
     userCollateral: number;
     userAvailable: number;
+    /** On-chain aggregate claims counter; compare vs userCollateral (drift). */
+    totalClaims: number;
   };
   exposure: {
     grossQty: number;
@@ -188,9 +192,14 @@ export async function fetchControl(): Promise<ControlSnapshot> {
       maintenanceBps: Number(market.maintainenceMargin),
       initialBps: Number(market.initialMarginRate),
       liquidationFeeBps: Number(config.liquidationFeeRate),
+      uncoveredBadDebt: Number(config.uncoveredBadDebt ?? 0) / ONE,
       lastPrice: Number(market.lastPrice) / 1e9,
       sequence: Number(market.sequence),
-      openInterest: Number(market.openInterest) / 1e9 / ONE,
+      // On-chain OI is base quantity (1e6 = 1 base); show USD notional like
+      // the market studio does.
+      openInterest:
+        (Number(market.openInterest) / ONE) *
+        (Number(market.lastPrice) / 1e9),
     },
     oracle: {
       account: FEED_ACCOUNT.toBase58(),
@@ -224,6 +233,7 @@ export async function fetchControl(): Promise<ControlSnapshot> {
         : 0,
       userCollateral,
       userAvailable,
+      totalClaims: Number(config.totalClaims ?? 0) / ONE,
     },
     exposure: {
       grossQty,

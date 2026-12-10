@@ -290,7 +290,10 @@ export default function Terminal() {
     run("withdraw", async () => {
       if (!wallet) throw new Error("Connect a wallet first");
       if (amount <= 0) throw new Error("Enter an amount");
-      await withdraw(wallet, amount);
+      const res = await withdraw(wallet, amount);
+      if (res.payoutUsdc < amount) {
+        return `Pro-rata payout: withdrew ${fmt(res.payoutUsdc)} of ${fmt(amount)} USDC — the vault is undercollateralised and the remainder was socialised.`;
+      }
       return `Withdrew ${fmt(amount)} USDC.`;
     });
 
@@ -315,7 +318,7 @@ export default function Terminal() {
       if (!wallet) throw new Error("Connect a wallet first");
       await closePosition(wallet, marketRef);
       return marketRef.bookPriced
-        ? "Position closed at the last traded price; PnL settled to collateral."
+        ? "Position closed at the last traded price. Book-market closes only settle losses — exit through the book to take profit."
         : "Position closed at the Pyth mark; PnL settled to collateral.";
     });
 

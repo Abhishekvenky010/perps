@@ -94,7 +94,7 @@ async function main() {
       PAIR,
       PublicKey.default, // <- no oracle: the book is the mark
       new BN(0),
-      new BN(1_000_000_000),
+      new BN(10_000),
       new BN(INITIAL_BPS),
       new BN(MAINT_BPS),
       baseMint,
@@ -102,7 +102,9 @@ async function main() {
       new BN(1),
       new BN(1),
       new BN(20_000), // 2x hard cap
-      new BN(BREAKER_BPS)
+      new BN(BREAKER_BPS),
+      new BN(250_000_000_000), // $250k open-interest cap
+      new BN(25_000_000_000) // $25k per-trader cap
     )
     .accounts({
       signer: payer.publicKey,
@@ -258,7 +260,7 @@ async function main() {
     await send(() =>
       program.methods
       .consumeEvents(new BN(16))
-      .accounts({ cranker: payer.publicKey, market, eventQueue, baseMint, quoteMint })
+      .accounts({ cranker: payer.publicKey, config: pda.config(), market, eventQueue, baseMint, quoteMint })
       .remainingAccounts(remaining)
       .rpc());
   };

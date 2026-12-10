@@ -163,7 +163,7 @@ async function main() {
     const feeds = new Set<string>([FEED_ID]);
     try {
       const all = (await discovery.program.account.market.all([
-        { dataSize: 417 },
+        { dataSize: 434 },
       ])) as any[];
       for (const { account } of all) {
         const hex = Buffer.from(

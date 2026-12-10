@@ -56,7 +56,7 @@ async function main() {
         "SOL-PERP",
         new PublicKey(feedId),
         new BN(0),
-        new BN(1_000_000_000),
+        new BN(10_000),
         new BN(1_000), // 10x initial margin
         new BN(500), // 5% maintenance
         baseMint,
@@ -64,7 +64,9 @@ async function main() {
         new BN(1),
         new BN(1),
         new BN(100_000), // 10x max leverage
-        new BN(1_000) // 10% circuit breaker
+        new BN(1_000), // 10% circuit breaker
+        new BN(2_000_000_000_000), // $2M open-interest cap
+        new BN(250_000_000_000) // $250k per-trader cap
       )
       .accounts({
         signer: payer.publicKey,

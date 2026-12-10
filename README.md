@@ -103,12 +103,15 @@ prices anywhere in the stack.
 - **5% maintenance margin** on both markets.
 - Liquidation is permissionless: `keeper/liquidator.ts` discovers every market,
   marks positions and calls `liquidate_position`; the caller receives 50% of the
-  0.5% notional fee, the rest goes to the insurance fund.
+  0.5% notional fee, the rest goes to the insurance fund. On underwater
+  liquidations the fund also absorbs the shortfall beyond the loser's margin
+  (up to its balance after the keeper fee) into the vault.
 - Positions are marked at the live Pyth price for entry, liquidation and close
   on oracle markets. On book-priced markets (zero feed) the mark is the last
   traded price for entry, liquidation and close.
-- Funding accrual is intentionally disabled in this build (the hook is in
-  `process_request.rs`; see *Scope* below).
+- Funding accrues on oracle markets from the perp's premium to the Pyth mark
+  (see *Scope* below); book-priced markets have no external reference, so
+  their funding rate stays at zero.
 
 ### Pre-Market Sandbox
 
@@ -215,7 +218,8 @@ Keep `keeper/cranker.ts` running so queued maker orders are matched and filled.
 | Base size (SOL) | `1e6` |
 | Price (USD) | `1e9` |
 | Collateral / quote | `1e6` |
-| Margin / funding rates | bps or `1e9` |
+| Margin rates | bps |
+| Funding rate / clamp | fraction of notional, scaled `1e6` |
 
 ---
 
@@ -230,6 +234,16 @@ Keep `keeper/cranker.ts` running so queued maker orders are matched and filled.
 | Quote mint (USDC, 6 dp) | `DT6we1vGczpzKVeogJqn9aPQydgLmxnAeCRiB2a73cMu` |
 | SOL base mint (6 dp) | `9VKhVT9gLwbivmnmvjX4qyEon3DX7bvQuonqHfBFCnH9` |
 | SOL-PERP market | `6zhStXcYkmSt3mxQPaahNvCNwtLrHtRdeqVMBWguUEmN` |
+
+Program last upgraded 2026-12-10 (slot 531596825, tx
+`4AY14Ykj6bdpbWvaqWY5HPDQTe2ohJgPXcvy5rvEzMV8etkvv2J1zAo3LkxuuSB1LgNsGA3ZYA4wbnhnCvTmxr8t`)
+with the full stacked hardening build (caps/status, funding, insurance
+backstop, bad-debt counter, ADL, pro-rata withdrawals). All 12 legacy
+markets migrated 417 → 434 bytes with caps; config migrated 144 → 160 with
+`total_claims` seeded to $77,245.75 (drift 0, coverage 100.01% post-deploy).
+Pre-upgrade ELF backed up off-chain at deploy time. Note: `anchor build`'s
+default sBPF arch (v0/v1) is rejected by devnet's loader-v4 — always build
+with `cargo build-sbf --arch v3` as above (see *Rebuild and redeploy*).
 | SOL-PERP request queue | `8HmYHw8hTxNdf5HxsziBEk4QiZNT5uZxBkNDoMYW6juV` |
 | SOL-PERP event queue | `6zEXB6RukbWhDHHRqowPjPXJkPo38JzXLasCWAV7mK6c` |
 | SOL-PERP bids / asks | `EFgsbHMJUHqUwqjUJBfJut25SycW43aXLUwKC6Ka8Kvq` / `Mr9C82HRBFES7YeKu3G5uoVeGtzN1cq5ksYerDtTQaA` |
@@ -276,7 +290,13 @@ keeper/pyth-keeper.ts       Hermes → Pyth push-oracle PDA (one feed per proces
 keeper/cranker.ts           discovers all markets; requests + fill events
 keeper/market-maker.ts      multi-level demo liquidity around the Pyth mark
 keeper/liquidator.ts        discovers all markets; permissionless liquidations
+keeper/adl.ts               haircuts winners to absorb uncovered bad debt
 scripts/launch-market.ts    permissionless listing (Pyth or BOOK_PRICED=1)
+scripts/admin.ts            pause, market status, risk caps, admin handoff
+scripts/multisig-preflight.ts read-only: who holds upgrade authority + admin
+scripts/set-upgrade-authority.ts transfer upgrade authority (dry-run default)
+scripts/solvency.ts           read-only vault coverage report (claims vs vault+insurance)
+scripts/migrate-risk-caps.ts grow pre-cap markets + set their on-chain caps
 scripts/verify-book-market.ts zero-feed lifecycle proof: seed/cross/breaker/liquidate
 scripts/fund-seed.ts        deposit demo collateral for seed wallets
 scripts/seed-market.ts      two-sided book + taker fill for a market
@@ -460,9 +480,15 @@ npx tsx scripts/devnet-setup.ts  # SOL-PERP market, queues, books
 This is a hackathon build focused on a credible end-to-end perp lifecycle, not a
 production exchange.
 
-- **Funding is stubbed.** The original premium-based accrual mixed price units
-  with the 1e9 scale, so it is disabled rather than left in a state that could
-  corrupt collateral. The hook is isolated in `process_request.rs`.
+- **Funding is premium-based, per interval.** On oracle markets each
+  processed order reprices funding as `(mark − last trade) / mark`, clamped
+  to the market's `funding_clamp` (fraction of notional per interval, default
+  1% hourly; hard ceiling 2.5%). The index accrues per second at that rate
+  and settles against position collateral *and* `total_collateral` on fills,
+  closes and liquidations. Book-priced markets have no reference price, so
+  their rate is pinned to zero. Legacy markets store an old-units clamp —
+  the program hard-clamps it until an admin runs `admin.ts funding` (the
+  migration script does this automatically).
 - **Live markets** (SOL-PERP at 10x Pyth-priced, APP-PERP at 2x order-book
   priced) share one quote vault. The program keys markets by base/quote mint,
   so more markets can be listed permissionlessly with
@@ -483,16 +509,36 @@ production exchange.
   their collateral, but a winner is credited in full; if a loser gaps past
   their margin, the shortfall hits the shared vault. The insurance fund
   (built from liquidation fees) pays keeper bounties on underwater
-  liquidations but does not currently backstop winner PnL.
-- **Legacy layouts are stranded.** Pre-sandbox 401-byte `Market` accounts are
-  not discovered or cranked by the current bots/UI (the live markets use the
-  417-byte layout).
+  liquidations and backstops the shortfall up to its remaining balance
+  (moved into the vault at liquidation). Withdrawals are pro-rata when the
+  vault is undercollateralised (see below). Any shortfall beyond that is
+  recorded in `GlobalConfig.uncovered_bad_debt` and absorbed by ADL:
+  `keeper/adl.ts` cranks `apply_adl`, which haircuts winning positions
+  (bounded by each position's profit and by the counter) — run
+  `scripts/solvency.ts` for live coverage (100.01% on devnet at the time of
+  writing).
+- **Withdrawals are pro-rata when insolvent.** If aggregate claims
+  (`total_claims`) exceed the vault's token balance, `withdraw_collateral`
+  pays `requested × vault / total_claims` and debits the full requested
+  claim; the forgiven remainder draws down the same `uncovered_bad_debt`
+  counter ADL absorbs. Solvent withdrawals are unchanged. A payout that
+  rounds to zero fails and preserves the claim. The UI parses the log line
+  and tells the user the actual payout.
+- **Legacy layouts are stranded.** The current `Market` layout is 434 bytes.
+  Accounts created before the risk-cap fields (417 bytes) must be grown with
+  `scripts/migrate-risk-caps.ts` (or `admin.ts migrate <market>`) right after
+  the program upgrade; until then the bots/UI filter them out. The singleton
+  `GlobalConfig` likewise grew 144 → 160 bytes (`uncovered_bad_debt` +
+  `total_claims`); the migration script grows it first (`migrate_config`),
+  seeds `total_claims` from the off-chain sum, before any market.
 - **Async close race.** `close_position`/`liquidate_position` settle
   synchronously while fills settle through the event queue; a fill consumed
   after a close can reopen exposure. The demo cranker drains within seconds.
+- **Risk caps are per-market, not vault-wide.** New listings must set an
+  open-interest cap and a per-trader notional cap; `scripts/admin.ts caps`
+  tunes them. They bound *new* exposure but do not guarantee the vault covers
+  every claim simultaneously — that still needs global claim accounting/ADL.
 - **Not audited.** Do not use with real funds.
-- `market.open_interest` is not maintained on-chain; the terminal computes open
-  interest from the position accounts instead.
 
 ---
 
