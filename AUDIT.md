@@ -319,3 +319,14 @@ Without OI no position/OI caps can be enforced — the natural guardrail for #1 
   100.01%). Cranker + ADL keeper smoke-tested clean against the new
   program. Pre-upgrade ELF was dumped before deploying (rollback path).
   Still single-key authority (multisig transfer pending member selection).
+- **2026-12-10 — #3 (multisig vault created):** 2-of-2 Squads v4 vault created
+  on devnet for members `CUCo5…`/`6FbDD…` (multisig
+  `BVew3LqPp4uJzLHRohNDLAuJAunoTkfvncZjqA6GD41x`, vault
+  `HpXAp5szDbBDry9MpmtNBrgpYLtLhB4TeXr64pwV9tEN`, threshold 2,
+  `configAuthority` null so the creator hot key has no residual power,
+  funded 0.1 SOL) via new `scripts/multisig-create.ts` (`@sqds/multisig` SDK;
+  non-member creator accepted by simulation + execution, readback verified).
+  Upgrade-authority transfer to the vault PDA simulates cleanly. NOT yet
+  executed: members must first prove signing with a test vault proposal
+  (devnet Squads UI), then Step 1/2 of `docs/multisig-runbook.md` move both
+  authorities. Until then the hot key remains upgrade authority + admin.

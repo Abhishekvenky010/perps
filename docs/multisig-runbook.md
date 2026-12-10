@@ -1,8 +1,17 @@
 # Multisig runbook: upgrade authority + admin
 
-**Status: prep complete, transfer not executed.** Tooling and this runbook are
-ready; the actual handoff waits on choosing multisig members and creating the
-vault. Nothing below has been sent on-chain yet (dry-runs only).
+**Status: vault created 2026-12-10, authority transfer pending member drill.**
+The 2-of-2 vault exists on devnet (members `CUCo5…` + `6FbDD…`, threshold 2,
+`configAuthority` null, funded 0.1 SOL):
+
+- Multisig PDA: `BVew3LqPp4uJzLHRohNDLAuJAunoTkfvncZjqA6GD41x`
+- Vault PDA: `HpXAp5szDbBDry9MpmtNBrgpYLtLhB4TeXr64pwV9tEN`
+
+Created via `scripts/multisig-create.ts` (creator = deployer key, not a
+member). The upgrade-authority transfer to the vault simulates cleanly.
+Remaining before executing transfers: members open the vault in the Squads
+UI (devnet) and execute a test proposal (e.g. send a little SOL from the
+vault) to prove both keys can sign; then run Step 1 (--execute) and Step 2.
 
 ## Why
 
