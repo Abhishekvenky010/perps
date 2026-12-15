@@ -1,14 +1,26 @@
-# Demo recording script — 90 seconds
+# Demo recording script — the winning frame
 
 Everything below runs against devnet with real transactions. Nothing is mocked;
 if a step fails on camera, the app is at fault, not the script.
+
+**What the judge should remember afterwards, in one breath:**
+
+> "Any wallet can list a perp for any token — no oracle, no committee, no
+> market maker. The order book becomes the mark, and the contract caps leverage
+> at 2x with a circuit breaker. I watched a token that was four minutes old get
+> shorted on-chain."
+
+Runtime: **~2:15** with the full narration (≈250 words: 80–100 s of speech plus
+clicks, wallet signatures and page loads). A true **90-second cut** is below for
+forms with a hard cap. The old file said "90 seconds" but its voiceover alone
+was longer than that.
 
 ---
 
 ## 0. Pre-flight (do this before you hit record)
 
-The video must show a **book-priced market**, not SOL-PERP. SOL-PERP depends on a
-Pyth feed that may be stale, and the terminal will (correctly) show a
+The video must show a **book-priced market**, not SOL-PERP. SOL-PERP depends on
+a Pyth feed that may be stale, and the terminal will (correctly) show a
 "Price feed stale — market paused" banner. Do not put that on screen.
 
 ### Start the stack — three terminals
@@ -46,31 +58,46 @@ editing. Do not stand there waiting on camera.
 
 ---
 
-## 1. The 90-second script
+## 1. The shot list
 
-Speak at a normal pace. The timings assume you have rehearsed once.
+Speak at a normal pace. Timings assume you have rehearsed once.
 
 | # | Time | On screen | Voiceover |
 |---|------|-----------|-----------|
-| 1 | 0:00–0:09 | Landing page, no scrolling | "Solana mints thousands of tokens a day. If you think one of them is a scam, you can't short it. Perp DEXs list assets through committees and professional market makers, and a token minted an hour ago has no oracle at all." |
-| 2 | 0:09–0:20 | `/` → **Token Studio**. Type name `Abhishek Coin`, symbol `ABC`, supply `1000000`. Click create, sign. | "Paradoxical fixes that. First, a token — created from my own wallet. I'm the mint authority. No permission, no allowlist." |
-| 3 | 0:20–0:36 | **Market Studio** → *List a market*. Paste the mint, pair `ABC-PERP`. Toggle the price source from **Pyth oracle** to **Order book · new token**. Submit, sign. | "Now I list a perp for it. There is no Pyth feed for a token that's a minute old, so I pick order-book pricing. The program recognises that and turns the sandbox caps on-chain: 2x leverage, a circuit breaker, an open-interest cap. Those are enforced by the contract, not by me." |
-| 4 | 0:36–0:52 | **Maker Desk** for `ABC-PERP`. Deposit `250` USDC. Reference `1.00`, margin `25` per level, `3` levels, spread `50` bps, leverage `2`. Click **Quote ladder**, sign. | "Liquidity is the hard part, so I provide it myself. One click deposits collateral and places three levels each side — a bid at ninety cents, an ask at a dollar ten. That's the entire bootstrap. No market-maker contract, no off-chain agreement, no loan." |
-| 5 | 0:52–1:08 | **Terminal** at `/app?market=<new market>`. Side **Short**, margin `50`, leverage `1.5`, limit price `0.90`, click Short. Sign. | "And here's the whole point. This is a token that did not exist four minutes ago, and I can already short it. I hit the bid at ninety cents." || 6 | 1:08–1:20 | Fill lands. Point at the fill tape, the book, the position. | "The first fill becomes the official mark — ninety cents, set by the market itself. Every order, match and fill you just saw is a Solana instruction. The book, the match queue and the fill log are program accounts. There is no matching server and no custodian." |
-| 7 | 1:20–1:32 | *(Pre-recorded clip)* control room, position marked liquidatable, keeper closes it. | "At 2x, a circuit breaker stops a single print from running the mark, and any wallet can liquidate a position that can't hold its margin. The keeper earns a bounty; the rest goes to the insurance fund." |
-| 8 | 1:32–1:40 | Back to landing page, or the explorer on the program account | "Short any token, in about sixty seconds. Permissionless listing, on-chain matching, no oracle required. That's Paradoxical." |
+| 1 | 0:00–0:11 | Landing page, no scrolling | "Every token on Solana should be shortable. Today, listing a perp takes a committee, a professional market maker, and an oracle. A token minted an hour ago has none of the three." |
+| 2 | 0:11–0:22 | **Token Studio** → name `Abhishek Coin`, symbol `ABC`, supply `1000000` → create, sign | "So: a token, created from my wallet in the Token Studio. I'm the mint authority and the metadata authority." |
+| 3 | 0:22–0:42 | **Market Studio** → *List a market* → paste mint, label `ABC-PERP` (auto-filled from the token's symbol) → toggle **Pyth oracle** → **Order book · new token** → submit, sign | "Now I list its perp. There's no Pyth feed for a token that's a minute old — so order-book mode. The contract enforces the profile: 2x leverage, a circuit breaker, a two-hundred-fifty-thousand-dollar open-interest cap, isolated collateral. On-chain, not in a policy document." |
+| 4 | 0:42–0:58 | **Maker Desk** for `ABC-PERP` → deposit `250` → reference `1.00`, margin `25`/level, `3` levels, spread `50` bps, leverage `2` → **Quote ladder**, sign | "Liquidity is the hard part, so I seed it myself. One click deposits collateral and quotes three levels each side — a bid at ninety cents, an ask at a dollar ten." |
+| 5 | 0:58–1:13 | **Terminal** at `/app?market=<new market>` → side **Short**, margin `50`, leverage `1.5`, limit price `0.90` → Short, sign | "Now short it. This token is four minutes old, and I just sold it at ninety cents." |
+| 6 | 1:13–1:26 | Fill lands → point at fill tape, book, position | "That fill is the mark. The slab, the request queue and the fill log are program accounts. No matching server, no custodian — any wallet can crank this book." |
+| 7 | 1:26–1:40 | *(Pre-recorded clip)* control room, position marked liquidatable, keeper closes it | "One print can't run the mark: the breaker rejects anything outside the band. When a position can't hold margin, any wallet liquidates it — the keeper takes half the fee, the insurance fund takes the rest, and ADL covers any shortfall." |
+| 8 | 1:40–1:52 | Back to landing page, or the explorer on the program account | "Permissionless perp listing for every token on Solana. No committee. No oracle. Short any token, in about a minute. That's Paradoxical." |
 
-**Total: ~1:40. Trim scene 6 if you need to land at 90 s.**
-
-### 45-second cut (if the form has a tight limit)
-
-Scenes 1, 3, 4, 5, 8 only. Drop the token creation (say "this token was created
-in the Token Studio two minutes ago, by this wallet" over the studio page) and
-drop the liquidation beat. Keep scene 5 — the short is the pitch.
+**Why this ordering wins:** the gap comes first, the idea is stated in the same
+sentence as the proof (scene 3), the demo pays it off (scene 5), and the safety
+beat (scene 7) answers the question every perps judge is already asking:
+*"what stops someone walking the mark?"* Every claim is a number the contract
+enforces, not an adjective.
 
 ---
 
-## 2. Scene 7 — the liquidation clip
+## 2. The 90-second cut (for forms with a hard cap)
+
+Drop scene 2 (say "this token was created in the Token Studio a minute ago, by
+this wallet" over the studio page) and drop scene 7. Keep scenes 1, 3, 4, 5, 6,
+8. Narration drops to ~125 words:
+
+1. **Hook:** "Every token on Solana should be shortable. Today, listing a perp takes a committee, a market maker and an oracle. A new token has none of them."
+2. **List:** "So list it with no oracle. The order book becomes the mark, and the contract caps leverage at 2x with a circuit breaker."
+3. **Seed:** "I seed it myself: one click, three levels a side — ninety-cent bid, dollar-ten ask."
+4. **Short:** "The token is four minutes old and I just shorted it at ninety cents. That fill is the mark."
+5. **Close:** "The slab, the queue and the fill log are all program accounts. No matching server, no custodian. Short any token, in about a minute."
+
+That fits 90 s with room for clicks and signatures.
+
+---
+
+## 3. Scene 7 — the liquidation clip
 
 Do not try to stage this live. Record it separately:
 
@@ -87,7 +114,7 @@ liquidation on camera does not.
 
 ---
 
-## 3. Things not to say
+## 4. Things not to say
 
 - Don't call it an "on-chain CLOB with pro market makers" — there are none. It is
   an on-chain order book plus permissionless keepers.
@@ -96,10 +123,11 @@ liquidation on camera does not.
 - Don't claim deep liquidity. You are the liquidity, and the video shows why
   that's fine for a long-tail token.
 - Don't quote a TVL, volume or user number. There aren't any.
+- Don't say "audited". Say "audit pass done, external audit is next".
 
 ---
 
-## 4. After recording
+## 5. After recording
 
 1. Upload to YouTube as **Unlisted** (or Loom). Name it
    `Paradoxical — short any token in 60 seconds`.
@@ -113,9 +141,9 @@ liquidation on camera does not.
 
 ---
 
-## 5. Reset between takes
+## 6. Reset between takes
 
 A used market keeps its old quotes and mark, which is exactly what gave a
 $60.30 fill in an earlier test against a $55.15 oracle. For a clean take, create
 a **new** token and market — it costs a little devnet SOL and takes 20 seconds,
-and every take then starts from an empty book.
+and every take starts from an empty book.
