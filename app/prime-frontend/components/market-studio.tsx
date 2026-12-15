@@ -188,7 +188,16 @@ export default function MarketStudio() {
       try {
         const list = await fetchMarkets();
         if (!alive) return;
-        setMarkets(list);
+        // Live listings first: a dead test market at $0 should not sit above a
+        // market that is actually trading. `sort` is stable, so ties keep the
+        // pair ordering from the registry.
+        setMarkets(
+          [...list].sort((a, b) => {
+            const live = (m: MarketMeta) =>
+              m.openInterest > 0 || m.lastPrice > 0 || m.lastOraclePrice > 0;
+            return Number(live(b)) - Number(live(a));
+          })
+        );
         const program = getProgram();
         const next: Record<string, Stat> = {};
         await Promise.all(
