@@ -67,7 +67,9 @@ export default function LiquidityPanel() {
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
     try {
-      const list = await fetchMarkets();
+      // Pin the selected listing so a duplicate pair is never collapsed away
+      // from the desk the user is actually quoting.
+      const list = await fetchMarkets(address || initial || undefined);
       if (loadSeq.current !== seq) return; // superseded by a newer load
       setMarkets(list);
       const target =

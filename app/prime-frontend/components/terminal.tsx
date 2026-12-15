@@ -33,6 +33,7 @@ import {
   type WalletLike,
 } from "@/lib/perp";
 import {
+  CANONICAL_MARKET,
   fetchMarkets,
   fmtPrice,
   toMarketRef,
@@ -77,6 +78,14 @@ export default function Terminal() {
   // Display-only CoinGecko logos for catalog assets (never settlement).
   const cgMarkets = useCoinGeckoMarkets(markets.map((m) => m.pair));
   const [marketAddress, setMarketAddress] = useState(MARKET.toBase58());
+  // Keep the selected listing visible even when its pair has several on-chain
+  // listings and the switcher collapses them to one per pair. Starts at the
+  // default so the server and first client render agree; the deep-link effect
+  // below updates it before the first market load.
+  const marketAddressRef = useRef<string>(MARKET.toBase58());
+  useEffect(() => {
+    marketAddressRef.current = marketAddress;
+  }, [marketAddress]);
 
   const selected = markets.find((m) => m.address === marketAddress) ?? null;
   const marketRef = useMemo<MarketRef>(
@@ -108,11 +117,27 @@ export default function Terminal() {
     return () => clearInterval(id);
   }, [refresh]);
 
+  // Deep link from the Market Studio: /app?market=<address>. Resolved before
+  // the market list loads so the first fetch pins this exact listing.
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get("market");
+    if (!requested) return;
+    marketAddressRef.current = requested;
+    setMarketAddress(requested);
+  }, []);
+
   useEffect(() => {
     let alive = true;
     const tick = async () => {
       try {
-        const list = await fetchMarkets();
+        const list = (await fetchMarkets(marketAddressRef.current)).filter(
+          (m) =>
+            m.address === marketAddressRef.current ||
+            m.address === CANONICAL_MARKET ||
+            m.lastPrice > 0 ||
+            m.lastOraclePrice > 0 ||
+            m.openInterest > 0
+        );
         if (!alive) return;
         setMarkets(list);
         // The canonical SOL market is the default; keep a valid selection if
@@ -132,12 +157,6 @@ export default function Terminal() {
       alive = false;
       clearInterval(id);
     };
-  }, []);
-
-  // Deep link from the Market Studio: /app?market=<address>.
-  useEffect(() => {
-    const requested = new URLSearchParams(window.location.search).get("market");
-    if (requested) setMarketAddress(requested);
   }, []);
 
   useEffect(() => {
@@ -452,6 +471,14 @@ export default function Terminal() {
                 <span className={active ? "font-semibold" : ""}>{m.pair}</span>
                 {px > 0 && (
                   <span className="pp-mono text-white/45">${fmtPrice(px)}</span>
+                )}
+                {m.listings > 1 && (
+                  <span
+                    className="pp-mono text-white/25"
+                    title={`${m.listings} on-chain listings share this pair`}
+                  >
+                    ×{m.listings}
+                  </span>
                 )}
               </button>
             );

@@ -55,6 +55,12 @@ export type MarketMeta = {
   lastPrice: number;
   lastOraclePrice: number;
   sequence: number;
+  /** Base-quantity open interest scaled 1e6 (0 = no open positions). */
+  openInterest: number;
+  /** Unix seconds of the last fill (0 = never traded). */
+  lastTradedTs: number;
+  /** How many on-chain listings share this pair in the collapsed view. */
+  listings: number;
 };
 
 export type FeedInfo = {
@@ -160,7 +166,27 @@ function metaFromAccount(publicKey: PublicKey, a: any): MarketMeta {
     lastPrice: Number(a.lastPrice) / 1e9,
     lastOraclePrice: Number(a.lastOraclePrice) / 1e9,
     sequence: Number(a.sequence),
+    openInterest: Number(a.openInterest ?? 0) / 1e6,
+    lastTradedTs: Number(a.lastTradedTs ?? 0),
+    listings: 1,
   };
+}
+
+/** Pick the listing that best represents a pair in the market switcher. */
+function preferListing(a: MarketMeta, b: MarketMeta): MarketMeta {
+  // The market pinned in devnet.json is the canonical one for its pair.
+  if (a.address === CANONICAL_MARKET) return a;
+  if (b.address === CANONICAL_MARKET) return b;
+  // An active listing beats a dead test/legacy account.
+  const aActive = a.openInterest > 0 || a.lastPrice > 0;
+  const bActive = b.openInterest > 0 || b.lastPrice > 0;
+  if (aActive !== bActive) return aActive ? a : b;
+  // Then the most recently traded, then the newest listing.
+  if (a.lastTradedTs !== b.lastTradedTs) {
+    return a.lastTradedTs > b.lastTradedTs ? a : b;
+  }
+  if (a.sequence !== b.sequence) return a.sequence > b.sequence ? a : b;
+  return a.address <= b.address ? a : b;
 }
 
 /** Anchor decodes fieldless enums as `{ active: {} }`; tolerate raw strings. */
@@ -171,12 +197,36 @@ function isCloseOnly(status: unknown): boolean {
 }
 
 /**
- * All markets the program owns. Keyed by address, because the same pair can be
- * listed twice on different base mints (that is the point of permissionless
- * listing). Only the legacy SOL-PERP duplicate is collapsed in favour of the
- * canonical market in `devnet.json`.
+ * One entry per pair for the trading UI. Permissionless listing means the same
+ * pair can exist on several base mints; showing every one turns the market
+ * switcher into noise. Collapse by pair and keep the most useful listing:
+ * the canonical market first, then one with open interest, then the most
+ * recently traded, then the newest. Pass `pin` to keep a specific listing
+ * visible (for example the one in `/app?market=...`).
+ *
+ * Use `fetchAllMarkets` when every on-chain listing must be shown.
  */
-export async function fetchMarkets(): Promise<MarketMeta[]> {
+export async function fetchMarkets(pin?: string): Promise<MarketMeta[]> {
+  const groups = new Map<string, MarketMeta[]>();
+  for (const m of await fetchAllMarkets()) {
+    const key = m.pair.toUpperCase();
+    const group = groups.get(key);
+    if (group) group.push(m);
+    else groups.set(key, [m]);
+  }
+  const list: MarketMeta[] = [];
+  for (const group of groups.values()) {
+    const pinned = pin ? group.find((m) => m.address === pin) : undefined;
+    const chosen = pinned ?? group.reduce(preferListing);
+    list.push({ ...chosen, listings: group.length });
+  }
+  return list.sort((a, b) =>
+    a.pair === "SOL-PERP" ? -1 : b.pair === "SOL-PERP" ? 1 : a.pair.localeCompare(b.pair)
+  );
+}
+
+/** Every on-chain listing, uncollapsed. */
+export async function fetchAllMarkets(): Promise<MarketMeta[]> {
   const program = getProgram();
   const all = (await program.account.market.all([
     { dataSize: MARKET_ACCOUNT_SIZE },
@@ -186,15 +236,7 @@ export async function fetchMarkets(): Promise<MarketMeta[]> {
     const meta = metaFromAccount(publicKey, account);
     byAddress.set(meta.address, meta);
   }
-  let list = [...byAddress.values()];
-  if (list.some((m) => m.address === CANONICAL_MARKET)) {
-    list = list.filter(
-      (m) => m.pair !== "SOL-PERP" || m.address === CANONICAL_MARKET
-    );
-  }
-  return list.sort((a, b) =>
-    a.pair === "SOL-PERP" ? -1 : b.pair === "SOL-PERP" ? 1 : a.pair.localeCompare(b.pair)
-  );
+  return [...byAddress.values()];
 }
 
 export async function fetchMarket(address: string): Promise<MarketMeta | null> {
