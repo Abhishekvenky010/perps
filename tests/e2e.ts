@@ -387,7 +387,9 @@ async function main() {
   assert.equal(Number(takerAcc.lockedCollateral), 0);
   // 20 margin - 15 loss - 0.925 fee = 4.075 returned
   assert.equal(Number(takerAcc.availableCollateral), 984_075_000);
-  assert.equal(Number(keeperAta.amount), 462_500);
+  // The keeper is also a funded trader: 10,000 minted - 1,000 deposited, plus
+  // the 0.4625 bounty it just earned.
+  assert.equal(Number(keeperAta.amount), Number(usdc(9_000)) + 462_500);
   assert.equal(Number(insurance.amount), 462_500);
 
   ok("maker closes the short at $185 for a profit");
@@ -438,7 +440,9 @@ async function main() {
       makerAcc.availableCollateral
     )}`
   );
-  assert.equal(Number(makerAta.amount), Number(usdc(10_015)));
+  // 10,000 minted - 1,000 deposited + 1,000 withdrawn; the 15 profit stays
+  // posted in the protocol, so the wallet returns to its 10,000 starting point.
+  assert.equal(Number(makerAta.amount), Number(usdc(10_000)));
   assert.equal(Number(makerAcc.availableCollateral), Number(usdc(15)));
 
   const vaultAcc = await getAccount(connection, vault);
