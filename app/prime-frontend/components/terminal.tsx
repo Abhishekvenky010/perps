@@ -75,7 +75,7 @@ export default function Terminal() {
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>(null);
   const [markets, setMarkets] = useState<MarketMeta[]>([]);
-  // Display-only CoinGecko logos for catalog assets (never settlement).
+  // Display-only CoinGecko logos + reference quotes for catalog assets (never settlement).
   const cgMarkets = useCoinGeckoMarkets(markets.map((m) => m.pair));
   const [marketAddress, setMarketAddress] = useState(MARKET.toBase58());
   // Keep the selected listing visible even when its pair has several on-chain
@@ -134,6 +134,7 @@ export default function Terminal() {
           (m) =>
             m.address === marketAddressRef.current ||
             m.address === CANONICAL_MARKET ||
+            !m.bookPriced ||
             m.lastPrice > 0 ||
             m.lastOraclePrice > 0 ||
             m.openInterest > 0
@@ -353,6 +354,8 @@ export default function Terminal() {
     (marketRef.bookPriced
       ? snapshot?.market.lastPrice ?? 0
       : snapshot?.market.oraclePrice ?? 0);
+  // CoinGecko reference quote for catalog assets (display only).
+  const cgRef = cgMarkets[baseSymbol(marketRef.pair)];
   const age = oracle
     ? Math.max(0, Math.floor(Date.now() / 1000) - oracle.publishTime)
     : null;
@@ -565,6 +568,28 @@ export default function Terminal() {
                       {up ? "▲" : "▼"} ${fmtPrice(Math.abs(delta))}
                     </span>
                   </div>
+                  {cgRef && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-white/35">
+                      <span className="text-[#22f26c]/60">CoinGecko</span>
+                      <span className="pp-mono text-white/55">
+                        ${fmtPrice(cgRef.price)}
+                      </span>
+                      <span
+                        className={`pp-mono ${
+                          cgRef.change24h >= 0
+                            ? "text-[#2ee6a8]"
+                            : "text-[#ff5f7d]"
+                        }`}
+                      >
+                        {cgRef.change24h >= 0 ? "▲" : "▼"}{" "}
+                        {Math.abs(cgRef.change24h).toFixed(2)}% 24h
+                      </span>
+                      {cgRef.rank > 0 && (
+                        <span className="pp-mono">rank #{cgRef.rank}</span>
+                      )}
+                      <span className="text-white/20">display only · never settles</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-3 gap-5 text-right">

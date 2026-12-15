@@ -6,7 +6,7 @@ import { PublicKey } from "@solana/web3.js";
 import { connection, decodePriceUpdate, getProgram } from "@/lib/perp";
 import ListMarketForm from "@/components/list-market-form";
 import { TokenBadge, baseSymbol } from "@/components/token-badge";
-import { useCoinGeckoMarkets } from "@/lib/coingecko";
+import { useCoinGeckoMarkets, type CgMarket } from "@/lib/coingecko";
 import {
   FEED_CATALOG,
   feedCapacity,
@@ -34,6 +34,7 @@ function ListingCard({
   pair,
   meta,
   image,
+  cg,
   mark,
   positions,
   openInterest,
@@ -44,6 +45,7 @@ function ListingCard({
   pair: string;
   meta: MarketMeta;
   image?: string;
+  cg?: CgMarket;
   mark: number;
   positions: number;
   openInterest: number;
@@ -91,6 +93,21 @@ function ListingCard({
               ? "order-book priced"
               : `feed ${meta.feedId.slice(0, 6)}…`}
           </p>
+          {cg && (
+            <p className="pp-mono mt-1 flex flex-wrap items-center gap-x-2 text-[10px] text-white/35">
+              <span className="text-[#22f26c]/60">CoinGecko</span>
+              <span className="text-white/55">${fmtPrice(cg.price)}</span>
+              <span
+                className={
+                  cg.change24h >= 0 ? "text-[#2ee6a8]" : "text-[#ff5f7d]"
+                }
+              >
+                {cg.change24h >= 0 ? "▲" : "▼"}{" "}
+                {Math.abs(cg.change24h).toFixed(2)}%
+              </span>
+              {cg.rank > 0 && <span>#{cg.rank}</span>}
+            </p>
+          )}
         </div>
         <div className="text-right">
           <div className="text-[9px] uppercase tracking-[0.1em] text-white/30">
@@ -395,6 +412,7 @@ export default function MarketStudio() {
                   pair={m.pair}
                   meta={m}
                   image={cgMarkets[baseSymbol(m.pair)]?.image}
+                  cg={cgMarkets[baseSymbol(m.pair)]}
                   mark={stat?.mark ?? (m.bookPriced ? m.lastPrice : m.lastOraclePrice)}
                   positions={stat?.positions ?? 0}
                   openInterest={stat?.openInterest ?? 0}

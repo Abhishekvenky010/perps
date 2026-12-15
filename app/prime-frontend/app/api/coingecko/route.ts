@@ -6,7 +6,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * CoinGecko enrichment for KNOWN catalog assets (logos/names) — display only.
+ * CoinGecko /coins/markets enrichment for KNOWN catalog assets (logos, names,
+ * spot price, 24h change, market-cap rank) — display only.
  * Prices here never settle anything: settlement is Pyth (majors) or the last
  * trade (book-priced markets). The API key lives server-side only; the
  * browser never sees it. Responses are cached in-memory for 10 minutes —

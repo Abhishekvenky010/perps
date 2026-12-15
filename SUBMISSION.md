@@ -28,7 +28,7 @@ So the market's own limit-order book becomes the mark. The first cross sets it; 
 | Liquidation fee | **0.5%**, split 50/50 keeper / insurance | `liquidate_position` |
 
 Oracle-priced markets are validated against Pyth on every order (60-second
-staleness, 100 bps confidence) and may list up to 50x; SOL-PERP is live at 10x
+staleness, 100 bps confidence) and may list up to 50x; SOL-PERP, BTC-PERP, ETH-PERP, PYTH-PERP and WBTC-PERP are listed at 10x
 with a 10% breaker.
 
 No AMM for a token nobody has priced yet. Actual supply and demand, with hard bounds.
@@ -109,6 +109,7 @@ Anyone can re-run every one of these. The tests are in the repo.
 - The Pre-Market Sandbox: forced leverage cap, circuit breaker, OI and position caps, isolated collateral, pro-rata withdrawals.
 - Order-book priced markets for app-created tokens: limit-only, last-trade mark, last-trade liquidation, no oracle account.
 - The full terminal UI: on-chain order-book ladder, fill tape, chart, positions, PnL, liquidation price, Maker Desk, Token Studio, Market Studio, Control room.
+- CoinGecko API integration (`/api/coingecko` → CoinGecko `/coins/markets`): server-side allowlisted, cached token logos plus reference spot price, 24h change and market-cap rank shown in the terminal and Market Studio (display only, never settlement).
 - An audit pass, 37 unit tests, CI, and a production build.
 
 ---
@@ -121,7 +122,7 @@ These are listed before a judge has to find them.
 - **Last-trade marks can be walked** by coordinated wallets, bounded per print by the breaker and by 2x leverage. That is inherent to last-trade marking; it is why the sandbox exists and why it is forced.
 - **No AMM yet.** The book-priced sandbox is the safe primitive; an AMM for long-tail listings is the next layer, not shipped.
 - **Trading fees are 0.** Liquidation fees are charged and split with keeper and insurance fund.
-- **The hosted SOL-PERP feed is stale right now** — the Pyth trial key lacks a crypto feed entitlement. The terminal shows that market paused and disables entry rather than letting transactions fail. `APP-PERP` (book-priced, no oracle) is fully live.
+- **Pyth trial key lacks a crypto feed entitlement** — local keepers cannot refresh PYTH/WBTC, so those two oracle markets show paused until a fresh push lands; SOL-PERP, BTC-PERP and ETH-PERP feeds are currently fresh on devnet. The terminal detects staleness and disables entry rather than letting transactions fail. `APP-PERP` (book-priced, no oracle) is fully live.
 
 ## What's next
 
@@ -140,6 +141,10 @@ These are listed before a judge has to find them.
 | Program | `9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T` |
 | Global config | `9sGQTTdibMs5mN1baR67abTxi3hQBehzp1AQ4g2u7Dpn` |
 | SOL-PERP (10x, Pyth) | `6zhStXcYkmSt3mxQPaahNvCNwtLrHtRdeqVMBWguUEmN` |
+| BTC-PERP (10x, Pyth) | `3T1662fVN16u7khgQ6TWr98btxrpr1keUvNYRVeyw8jr` |
+| ETH-PERP (10x, Pyth) | `4oixQck5Xss5tZBWyFhWFpoxFAf6sFbXL49i7dATZoim` |
+| PYTH-PERP (10x, Pyth) | `Byq4UmaLVqBKoNKGrUtauTDm1xrqCzp5TSvWK8cz1iM4` |
+| WBTC-PERP (10x, Pyth) | `3WHC6ev3dbyeEGrc4Vys529a39VbUvREkRU4YQmL2FbQ` |
 | APP-PERP (2x, book-priced) | `7o4Qw9aVWptCFsFNrN2AXVHK9osGLAS3tL13E8mURHMM` |
 | APP base mint (app-created) | `6NJK4EzCvuJBVJSLxQHaXpi4uhfMa3HGkU6Cn73MUpUw` |
 | Shared USDC vault | `9ungAdg7EeKNqsUSjV7pjN63xkkhmH6EkUV5KYGCwFTD` |

@@ -4,10 +4,11 @@ import { useEffect, useState } from "react";
 import { baseSymbol } from "@/components/token-badge";
 
 /**
- * Display-only enrichment from CoinGecko (logos/names for KNOWN catalog
- * assets). The browser only ever talks to our /api/coingecko route — the
- * API key stays server-side. Any failure degrades silently to the gradient
- * letter badges; settlement prices never come from here.
+ * Display-only enrichment from CoinGecko (logos, names, spot reference price,
+ * 24h change and market-cap rank for KNOWN catalog assets). The browser only
+ * ever talks to our /api/coingecko route — the API key stays server-side. Any
+ * failure degrades silently to the gradient letter badges; settlement prices
+ * never come from here.
  */
 export type CgMarket = {
   image: string;

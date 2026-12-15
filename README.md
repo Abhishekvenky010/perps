@@ -17,9 +17,9 @@ Built for the *Perps and Prediction Markets* hackathon.
   `pnpm cranker`, which this repo runs locally with `pnpm demo`. Without one on
   the hosted deployment, orders queue and never fill.
 - **Live program (devnet):** [`9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T`](https://explorer.solana.com/address/9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T?cluster=devnet)
-- **Markets:** `SOL-PERP` (10x, Pyth-priced) and `APP-PERP` (2x Pre-Market
-  Sandbox, priced by its own order book — a token created in Token Studio with
-  no Pyth feed)
+- **Markets:** Pyth-priced majors at 10x — `SOL-PERP`, `BTC-PERP`, `ETH-PERP`,
+  `PYTH-PERP`, `WBTC-PERP` — plus `APP-PERP` (2x Pre-Market Sandbox, priced by
+  its own order book — a token created in Token Studio with no Pyth feed)
 - **Frontend:** a marketing page that reads live chain state, a trading terminal
   with a Pyth chart, on-chain order-book ladder, market/limit orders, cancel,
   fill tape, positions, collateral management and a devnet faucet, plus a
@@ -232,6 +232,30 @@ Keep `keeper/cranker.ts` running so queued maker orders are matched and filled.
 
 ---
 
+## CoinGecko API integration
+
+CoinGecko is integrated as a server-side market-data enrichment API (display
+only — settlement is always Pyth or the on-chain last trade):
+
+- **`app/prime-frontend/app/api/coingecko/route.ts`** — a rate-limited,
+  allowlisted Next.js route that calls CoinGecko's
+  [`/coins/markets`](https://docs.coingecko.com/reference/coins-markets) endpoint
+  (`vs_currency=usd&ids=…&price_change_percentage=24h`) with
+  `COINGECKO_API_KEY` (demo key on `api.coingecko.com`, Pro-key fallback on
+  `pro-api.coingecko.com`). Responses are cached in memory for 10 minutes and
+  the key never reaches the browser.
+- **`app/prime-frontend/lib/coingecko.ts`** — the `useCoinGeckoMarkets` hook the
+  client components use to call `/api/coingecko`.
+- **Where it is shown** — the Terminal (coin logos in the market switcher and
+  chart header, plus a live CoinGecko spot price, 24h change and market-cap rank
+  under the market title) and Market Studio (logos and the same CoinGecko
+  reference quote on every listed catalog market card). Unknown/app-created
+  tokens gracefully fall back to gradient letter badges.
+
+Set `COINGECKO_API_KEY` in `.env` (see `.env.example`).
+
+---
+
 ## Deployed devnet addresses
 
 | Account | Address |
@@ -247,6 +271,10 @@ Keep `keeper/cranker.ts` running so queued maker orders are matched and filled.
 | SOL-PERP event queue | `6zEXB6RukbWhDHHRqowPjPXJkPo38JzXLasCWAV7mK6c` |
 | SOL-PERP bids / asks | `EFgsbHMJUHqUwqjUJBfJut25SycW43aXLUwKC6Ka8Kvq` / `Mr9C82HRBFES7YeKu3G5uoVeGtzN1cq5ksYerDtTQaA` |
 | Pyth SOL/USD push feed | `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` |
+| BTC-PERP market (10x, Pyth) | `3T1662fVN16u7khgQ6TWr98btxrpr1keUvNYRVeyw8jr` |
+| ETH-PERP market (10x, Pyth) | `4oixQck5Xss5tZBWyFhWFpoxFAf6sFbXL49i7dATZoim` |
+| PYTH-PERP market (10x, Pyth) | `Byq4UmaLVqBKoNKGrUtauTDm1xrqCzp5TSvWK8cz1iM4` |
+| WBTC-PERP market (10x, Pyth) | `3WHC6ev3dbyeEGrc4Vys529a39VbUvREkRU4YQmL2FbQ` |
 | APP base mint (created in Token Studio style, 6 dp) | `6NJK4EzCvuJBVJSLxQHaXpi4uhfMa3HGkU6Cn73MUpUw` |
 | APP-PERP market (2x, order-book priced, zero feed) | `7o4Qw9aVWptCFsFNrN2AXVHK9osGLAS3tL13E8mURHMM` |
 | APP-PERP request / event queue | `DazZrhAYN4J7ajCkQYD2MRQ3NoVy8g3DbsLWxEmLqFjp` / `DQvNtYQACikwvs5qjw7HpxRkD96pQCSm98EyB5bjN5vc` |
@@ -498,11 +526,11 @@ production exchange.
   their rate is pinned to zero. Legacy markets store an old-units clamp —
   the program hard-clamps it until an admin runs `admin.ts funding` (the
   migration script does this automatically).
-- **Live markets** (SOL-PERP at 10x Pyth-priced, APP-PERP at 2x order-book
-  priced) share one quote vault. The program keys markets by base/quote mint,
-  so more markets can be listed permissionlessly with
-  `scripts/launch-market.ts` — Pyth-priced from a feed id, or order-book
-  priced (`BOOK_PRICED=1`) for tokens with no feed.
+- **Live markets** (SOL-PERP, BTC-PERP, ETH-PERP, PYTH-PERP and WBTC-PERP at
+  10x Pyth-priced; APP-PERP at 2x order-book priced) share one quote vault. The
+  program keys markets by base/quote mint, so more markets can be listed
+  permissionlessly with `scripts/launch-market.ts` — Pyth-priced from a feed
+  id, or order-book priced (`BOOK_PRICED=1`) for tokens with no feed.
 - **No AMM.** Long-tail listings use the order-book sandbox (creator-seeded
   two-sided quotes, 2x cap, ≤20%/minute breaker, last-trade marks); an AMM is
   roadmap, not shipped.
