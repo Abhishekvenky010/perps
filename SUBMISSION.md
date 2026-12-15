@@ -3,8 +3,14 @@
 **Track:** Perps and Prediction Markets
 
 **Live demo:** https://paradoxical-tau.vercel.app
+**Live demo (book-priced market, no oracle needed):** https://paradoxical-tau.vercel.app/app?market=7o4Qw9aVWptCFsFNrN2AXVHK9osGLAS3tL13E8mURHMM
 **Video (90s):** https://github.com/Abhishekvenky010/perps/blob/master/docs/paradoxical-dynamic.mp4
 **Code:** https://github.com/Abhishekvenky010/perps
+
+> **To trade the hosted demo**, use the faucet in the app, then connect. Orders are
+> matched by a permissionless cranker — `pnpm cranker` — so a self-hosted run
+> (`pnpm demo`) always has one running. The book-priced link above works without
+> a Pyth price feed.
 
 > Create a token → list its perp → short it. No listing committee, no professional
 > market maker, no off-chain matching. Every order, match, fill and liquidation

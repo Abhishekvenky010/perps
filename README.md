@@ -8,7 +8,11 @@ still use the original codename `perpPrime`.)**
 Built for the *Perps and Prediction Markets* hackathon.
 
 - **Live demo:** https://paradoxical-tau.vercel.app
+- **Live demo, book-priced market (no oracle needed):** [APP-PERP](https://paradoxical-tau.vercel.app/app?market=7o4Qw9aVWptCFsFNrN2AXVHK9osGLAS3tL13E8mURHMM)
 - **90-second video:** [docs/paradoxical-dynamic.mp4](docs/paradoxical-dynamic.mp4)
+- **Hosted demo needs a cranker:** orders are matched by the permissionless
+  `pnpm cranker`, which this repo runs locally with `pnpm demo`. Without one on
+  the hosted deployment, orders queue and never fill.
 - **Live program (devnet):** [`9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T`](https://explorer.solana.com/address/9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T?cluster=devnet)
 - **Markets:** `SOL-PERP` (10x, Pyth-priced) and `APP-PERP` (2x Pre-Market
   Sandbox, priced by its own order book — a token created in Token Studio with
