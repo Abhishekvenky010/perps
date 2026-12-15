@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { getOracle, getVaultBalance, marketMeta, type Oracle } from "@/lib/live";
 import { appendTick, loadTicks, type Tick } from "@/lib/history";
 import { Symbol } from "@/components/symbol";
+import { useCoinGeckoMarkets } from "@/lib/coingecko";
 
 const fmt = (n: number, d = 2) =>
   n.toLocaleString("en-US", {
@@ -77,6 +78,7 @@ function Sparkline({ points, up }: { points: number[]; up: boolean }) {
 }
 
 export function Hero() {
+  const cgMarkets = useCoinGeckoMarkets(["SOL-PERP"]);
   const [oracle, setOracle] = useState<Oracle | null>(null);
   const [ticks, setTicks] = useState<Tick[]>([]);
   const [vault, setVault] = useState<number | null>(null);
@@ -209,7 +211,7 @@ export function Hero() {
         <div className="pp-card relative overflow-hidden p-0">
             <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
               <div className="flex items-center gap-2">
-                <Symbol />
+                <Symbol image={cgMarkets.SOL?.image} />
             </div>
             <span className="flex items-center gap-1.5 text-[10px] uppercase tracking-[0.14em] text-white/35">
               <span className="live-dot h-1 w-1 rounded-full bg-[#22f26c]" />
