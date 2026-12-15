@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { getOracle, getVaultBalance, marketMeta, type Oracle } from "@/lib/live";
 import { appendTick, loadTicks, type Tick } from "@/lib/history";
 import { Symbol } from "@/components/symbol";
+import { CgSparkline } from "@/components/cg-sparkline";
 import { useCoinGeckoMarkets } from "@/lib/coingecko";
 
 const fmt = (n: number, d = 2) =>
@@ -79,6 +80,7 @@ function Sparkline({ points, up }: { points: number[]; up: boolean }) {
 
 export function Hero() {
   const cgMarkets = useCoinGeckoMarkets(["SOL-PERP"]);
+  const cgSol = cgMarkets.SOL;
   const [oracle, setOracle] = useState<Oracle | null>(null);
   const [ticks, setTicks] = useState<Tick[]>([]);
   const [vault, setVault] = useState<number | null>(null);
@@ -245,6 +247,41 @@ export function Hero() {
 
             <Sparkline points={history} up={up} />
           </div>
+
+          {cgSol && (
+            <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-2.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-white/35">
+                <span className="text-[#22f26c]/60">CoinGecko</span>
+                <span className="pp-mono text-white/60">
+                  ${fmt(cgSol.price)}
+                </span>
+                <span
+                  className={`pp-mono ${
+                    cgSol.change24h >= 0 ? "text-[#2ee6a8]" : "text-[#ff5f7d]"
+                  }`}
+                >
+                  {cgSol.change24h >= 0 ? "▲" : "▼"}{" "}
+                  {Math.abs(cgSol.change24h).toFixed(2)}% 24h
+                </span>
+                {cgSol.rank > 0 && (
+                  <span className="pp-mono">rank #{cgSol.rank}</span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {cgSol.sparkline7d && cgSol.sparkline7d.length > 1 && (
+                  <CgSparkline
+                    points={cgSol.sparkline7d}
+                    width={64}
+                    height={20}
+                    up={(cgSol.change7d ?? cgSol.change24h) >= 0}
+                  />
+                )}
+                <span className="text-[9px] uppercase tracking-[0.12em] text-white/25">
+                  7d ref
+                </span>
+              </div>
+            </div>
+          )}
 
           <dl className="grid grid-cols-2 divide-x divide-white/[0.06] border-t border-white/[0.06]">
             <div className="px-5 py-3.5">

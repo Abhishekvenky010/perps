@@ -39,7 +39,7 @@ Voiceover: "This is Paradoxical, order books for the long tail. A fully on-chain
 
 **[0:22 - 0:45] Live demo — majors (SOL-PERP)**
 (Screen: Terminal, SOL-PERP. Wallet already connected.)
-Voiceover: "I'm connected as a trader. This is my live SOL position, opened through the same pipeline you see at the top: place, match, settle — every step is a program instruction. I'll place another small market long now — margin locks, the order queues on-chain, and the permissionless crank matches it against the slab in seconds. Position live, entry, PnL and liquidation price in the terminal."
+Voiceover: "I'm connected as a trader. This is my live SOL position, opened through the same pipeline you see at the top: place, match, settle — every step is a program instruction. I'll place another small market long now — margin locks, the order queues on-chain, and the permissionless crank matches it against the slab in seconds. Position live, entry, PnL and liquidation price in the terminal. Next to the Pyth mark, CoinGecko supplies the spot reference, 24h and 7d moves, market cap, rank and a 7-day sparkline, plus the Pyth-vs-spot basis — reference data only, never used for settlement."
 (On camera: Market tab → Long → margin 50 → leverage 3x → Long SOL-PERP. Wait ~5s for fill. Point at Position panel.)
 
 **[0:45 - 1:08] Live demo — a brand-new token, no Pyth, no AMM**

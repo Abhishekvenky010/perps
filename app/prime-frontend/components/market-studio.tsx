@@ -6,7 +6,13 @@ import { PublicKey } from "@solana/web3.js";
 import { connection, decodePriceUpdate, getProgram } from "@/lib/perp";
 import ListMarketForm from "@/components/list-market-form";
 import { TokenBadge, baseSymbol } from "@/components/token-badge";
-import { useCoinGeckoMarkets, type CgMarket } from "@/lib/coingecko";
+import { CgSparkline } from "@/components/cg-sparkline";
+import { CgGlobalBar } from "@/components/cg-global-bar";
+import {
+  useCoinGeckoMarkets,
+  useCoinGeckoTrending,
+  type CgMarket,
+} from "@/lib/coingecko";
 import {
   FEED_CATALOG,
   feedCapacity,
@@ -94,19 +100,50 @@ function ListingCard({
               : `feed ${meta.feedId.slice(0, 6)}…`}
           </p>
           {cg && (
-            <p className="pp-mono mt-1 flex flex-wrap items-center gap-x-2 text-[10px] text-white/35">
-              <span className="text-[#22f26c]/60">CoinGecko</span>
-              <span className="text-white/55">${fmtPrice(cg.price)}</span>
-              <span
-                className={
-                  cg.change24h >= 0 ? "text-[#2ee6a8]" : "text-[#ff5f7d]"
-                }
-              >
-                {cg.change24h >= 0 ? "▲" : "▼"}{" "}
-                {Math.abs(cg.change24h).toFixed(2)}%
-              </span>
-              {cg.rank > 0 && <span>#{cg.rank}</span>}
-            </p>
+            <div className="mt-1.5 space-y-1">
+              <p className="pp-mono flex flex-wrap items-center gap-x-2 text-[10px] text-white/35">
+                <span className="text-[#22f26c]/60">CoinGecko</span>
+                <span className="text-white/55">${fmtPrice(cg.price)}</span>
+                <span
+                  className={
+                    cg.change24h >= 0 ? "text-[#2ee6a8]" : "text-[#ff5f7d]"
+                  }
+                >
+                  {cg.change24h >= 0 ? "▲" : "▼"}{" "}
+                  {Math.abs(cg.change24h).toFixed(2)}% 24h
+                </span>
+                {typeof cg.change7d === "number" && (
+                  <span
+                    className={
+                      cg.change7d >= 0 ? "text-[#2ee6a8]" : "text-[#ff5f7d]"
+                    }
+                  >
+                    {cg.change7d >= 0 ? "▲" : "▼"}{" "}
+                    {Math.abs(cg.change7d).toFixed(2)}% 7d
+                  </span>
+                )}
+                {cg.rank > 0 && <span>#{cg.rank}</span>}
+              </p>
+              {((cg.sparkline7d?.length ?? 0) > 1 ||
+                (cg.marketCap ?? 0) > 0) && (
+                <p className="flex items-center gap-x-2 text-[9.5px] text-white/30">
+                  {cg.sparkline7d && cg.sparkline7d.length > 1 && (
+                    <CgSparkline
+                      points={cg.sparkline7d}
+                      width={58}
+                      height={18}
+                      up={(cg.change7d ?? cg.change24h) >= 0}
+                    />
+                  )}
+                  {(cg.marketCap ?? 0) > 0 && (
+                    <span className="pp-mono">mcap ${fmtUsd(cg.marketCap!)}</span>
+                  )}
+                  {(cg.volume24h ?? 0) > 0 && (
+                    <span className="pp-mono">vol ${fmtUsd(cg.volume24h!)}</span>
+                  )}
+                </p>
+              )}
+            </div>
           )}
         </div>
         <div className="text-right">
@@ -194,6 +231,7 @@ function ListingCard({
 export default function MarketStudio() {
   const [markets, setMarkets] = useState<MarketMeta[]>([]);
   const cgMarkets = useCoinGeckoMarkets(markets.map((m) => m.pair));
+  const cgTrending = useCoinGeckoTrending();
   const [stats, setStats] = useState<Record<string, Stat>>({});
   const [error, setError] = useState<string | null>(null);
   const [selectedFeed, setSelectedFeed] = useState("");
@@ -342,6 +380,8 @@ export default function MarketStudio() {
           </div>
         </header>
 
+        <CgGlobalBar bare className="mt-4 rounded-xl" />
+
         <section className="grid gap-8 py-10 lg:grid-cols-[1.15fr_0.85fr] lg:items-end">
           <div>
             <p className="pp-eyebrow">Permissionless listings</p>
@@ -425,6 +465,82 @@ export default function MarketStudio() {
           </div>
         </section>
 
+        {cgTrending.length > 0 && (
+          <section className="mt-12">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-[15px] font-semibold tracking-tight">
+                  Trending on CoinGecko
+                </h2>
+                <p className="mt-1 text-[11.5px] text-white/35">
+                  What the market is searching for right now. Create any token in
+                  Token Studio and list its perp here — reference data only.
+                </p>
+              </div>
+              <a
+                href="https://www.coingecko.com/en/highlights/trending-crypto"
+                target="_blank"
+                rel="noreferrer"
+                className="text-[10.5px] text-white/30 transition-colors hover:text-[#22f26c]/80"
+              >
+                Data by CoinGecko ↗
+              </a>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7">
+              {cgTrending.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.012] px-3 py-2.5"
+                >
+                  {c.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={c.image}
+                      alt=""
+                      className="h-6 w-6 shrink-0 rounded-full object-cover"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white/[0.06] text-[9px] font-bold text-white/50">
+                      {c.symbol.slice(0, 2) || "?"}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[12px] font-semibold">
+                        {c.symbol || c.name}
+                      </span>
+                      {c.rank > 0 && (
+                        <span className="pp-mono text-[9px] text-white/25">
+                          #{c.rank}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px]">
+                      <span className="pp-mono text-white/45">
+                        {c.price != null ? `$${fmtPrice(c.price)}` : "—"}
+                      </span>
+                      {c.change24h != null && (
+                        <span
+                          className={`pp-mono ${
+                            c.change24h >= 0
+                              ? "text-[#2ee6a8]"
+                              : "text-[#ff5f7d]"
+                          }`}
+                        >
+                          {c.change24h >= 0 ? "▲" : "▼"}{" "}
+                          {Math.abs(c.change24h).toFixed(1)}%
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         <section className="mt-12">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
@@ -451,7 +567,12 @@ export default function MarketStudio() {
                   className="flex flex-col rounded-xl border border-white/[0.06] bg-white/[0.012] p-4"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-baseline gap-2">
+                    <div className="flex items-center gap-2">
+                      <TokenBadge
+                        pair={feed.symbol}
+                        size={20}
+                        image={cgMarkets[feed.symbol]?.image}
+                      />
                       <span className="text-[14px] font-semibold">
                         {feed.symbol}
                       </span>

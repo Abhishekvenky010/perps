@@ -1,103 +1,70 @@
 import { NextResponse } from "next/server";
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
+import {
+  CG_IDS,
+  CG_MARKETS_TTL_MS,
+} from "@/lib/cg-catalog";
+import {
+  cgFetch,
+  createTtlCache,
+  envValue,
+  num,
+  rateLimited,
+} from "@/lib/coingecko-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * CoinGecko /coins/markets enrichment for KNOWN catalog assets (logos, names,
- * spot price, 24h change, market-cap rank) — display only.
+ * CoinGecko /coins/markets enrichment for KNOWN catalog assets (logo, name,
+ * spot reference price, 24h/7d/30d change, market cap, 24h volume, rank and
+ * 7-day sparkline) — display only.
+ *
  * Prices here never settle anything: settlement is Pyth (majors) or the last
- * trade (book-priced markets). The API key lives server-side only; the
- * browser never sees it. Responses are cached in-memory for 10 minutes —
- * CoinGecko demo limits are tight and logos don't change minute to minute.
+ * trade (book-priced markets). The API key lives server-side only; the browser
+ * never sees it. Responses are cached in-memory for 10 minutes — CoinGecko
+ * demo limits are tight and reference data doesn't change minute to minute.
  */
 
-// Our catalog symbols → CoinGecko coin ids. Allowlist: anything else 400s.
-const CG_IDS: Record<string, string> = {
-  SOL: "solana",
-  BTC: "bitcoin",
-  ETH: "ethereum",
-  WBTC: "wrapped-bitcoin",
-  PYTH: "pyth-network",
-};
-
-function envValue(key: string): string | undefined {
-  if (process.env[key]) return process.env[key];
-  for (const file of [
-    path.resolve(process.cwd(), "../../.env"),
-    path.resolve(process.cwd(), ".env"),
-  ]) {
-    if (!existsSync(file)) continue;
-    const line = readFileSync(file, "utf8")
-      .split("\n")
-      .find((l) => l.trim().startsWith(`${key}=`));
-    if (line) {
-      return line
-        .slice(line.indexOf("=") + 1)
-        .trim()
-        .replace(/^["']|["']$/g, "");
-    }
-  }
-  return undefined;
-}
-
-type CgMarket = {
+type CgMarketRow = {
   id: string;
   symbol: string;
   name: string;
   image: string;
   current_price: number;
+  market_cap: number;
   market_cap_rank: number;
-  price_change_percentage_24h: number;
+  total_volume: number;
+  high_24h: number | null;
+  low_24h: number | null;
+  ath: number | null;
+  ath_change_percentage: number | null;
+  price_change_percentage_24h: number | null;
+  price_change_percentage_24h_in_currency?: number | null;
+  price_change_percentage_7d_in_currency?: number | null;
+  price_change_percentage_30d_in_currency?: number | null;
+  last_updated?: string;
+  sparkline_in_7d?: { price?: number[] };
 };
 
-const cache = new Map<string, { at: number; data: CgMarket[] }>();
-const CACHE_TTL_MS = 10 * 60_000;
+const cache = createTtlCache<CgMarketRow[]>();
 
-const hits = new Map<string, number[]>();
-function rateLimited(req: Request, limit: number, windowMs = 60_000): boolean {
-  const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    req.headers.get("x-real-ip") ??
-    "local";
-  const now = Date.now();
-  const arr = (hits.get(ip) ?? []).filter((t) => now - t < windowMs);
-  if (arr.length >= limit) return true;
-  arr.push(now);
-  hits.set(ip, arr);
-  return false;
-}
-
-async function fetchMarkets(apiKey: string, ids: string[]): Promise<CgMarket[]> {
-  const qs = `vs_currency=usd&ids=${ids.join(",")}&per_page=${ids.length}&page=1&sparkline=false&price_change_percentage=24h`;
-  // Demo keys work on api.coingecko.com with x-cg-demo-api-key; try the Pro
-  // host/header as fallback in case the configured key is a Pro key.
-  const attempts: Array<[string, string]> = [
-    ["https://api.coingecko.com/api/v3", "x-cg-demo-api-key"],
-    ["https://pro-api.coingecko.com/api/v3", "x-cg-pro-api-key"],
-  ];
-  let lastError = "";
-  for (const [base, header] of attempts) {
-    const res = await fetch(`${base}/coins/markets?${qs}`, {
-      headers: { [header]: apiKey, accept: "application/json" },
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!res.ok) {
-      lastError = `CoinGecko HTTP ${res.status}`;
-      continue;
-    }
-    const body = await res.json();
-    if (Array.isArray(body)) return body as CgMarket[];
-    lastError = body?.status?.error_message ?? "unexpected CoinGecko response";
-  }
-  throw new Error(lastError || "CoinGecko request failed");
+async function fetchMarkets(apiKey: string, ids: string[]) {
+  const qs = new URLSearchParams({
+    vs_currency: "usd",
+    ids: ids.join(","),
+    per_page: String(ids.length),
+    page: "1",
+    sparkline: "true",
+    price_change_percentage: "24h,7d,30d",
+  }).toString();
+  const body = await cgFetch<CgMarketRow[]>(`/coins/markets?${qs}`, apiKey);
+  if (!Array.isArray(body)) throw new Error("unexpected CoinGecko response");
+  return body;
 }
 
 export async function GET(req: Request) {
   try {
-    if (rateLimited(req, 30)) {
+    if (rateLimited("markets", req, 30)) {
       return NextResponse.json({ error: "rate limited" }, { status: 429 });
     }
     const apiKey = envValue("COINGECKO_API_KEY");
@@ -108,7 +75,7 @@ export async function GET(req: Request) {
       );
     }
     const raw = new URL(req.url).searchParams.get("symbols") ?? "";
-    const symbols = raw
+    const requested = raw
       .split(",")
       .map((s) => s.trim().toUpperCase())
       .filter(Boolean)
@@ -116,40 +83,51 @@ export async function GET(req: Request) {
     // Unknown symbols (app-created tokens) are ignored, not an error: the
     // client sends every market's base symbol and only catalog assets get
     // enrichment. 400 only when nothing usable was requested.
-    const known = symbols.filter((s) => s in CG_IDS);
-    if (!known.length) {
+    const symbols = [...new Set(requested.filter((s) => s in CG_IDS))];
+    if (!symbols.length) {
       return NextResponse.json(
         { error: `no known symbols; catalog: ${Object.keys(CG_IDS).join(",")}` },
         { status: 400 }
       );
     }
-    symbols.length = 0;
-    symbols.push(...known);
 
     const ids = symbols.map((s) => CG_IDS[s]);
-    const cacheKey = ids.join(",");
-    const hit = cache.get(cacheKey);
-    let rows: CgMarket[];
-    if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
-      rows = hit.data;
-    } else {
+    const cacheKey = [...ids].sort().join(",");
+    let rows = cache.get(cacheKey, CG_MARKETS_TTL_MS);
+    if (!rows) {
       rows = await fetchMarkets(apiKey, ids);
-      cache.set(cacheKey, { at: Date.now(), data: rows });
+      cache.set(cacheKey, rows);
     }
 
     const byId = new Map(rows.map((r) => [r.id, r]));
     const out: Record<string, unknown> = {};
     for (const sym of symbols) {
       const row = byId.get(CG_IDS[sym]);
-      if (row) {
-        out[sym] = {
-          image: row.image,
-          name: row.name,
-          price: row.current_price,
-          rank: row.market_cap_rank,
-          change24h: row.price_change_percentage_24h,
-        };
-      }
+      if (!row) continue;
+      out[sym] = {
+        image: row.image,
+        name: row.name,
+        price: num(row.current_price) ?? 0,
+        rank: num(row.market_cap_rank) ?? 0,
+        change24h:
+          num(row.price_change_percentage_24h_in_currency) ??
+          num(row.price_change_percentage_24h) ??
+          0,
+        change7d: num(row.price_change_percentage_7d_in_currency),
+        change30d: num(row.price_change_percentage_30d_in_currency),
+        marketCap: num(row.market_cap) ?? 0,
+        volume24h: num(row.total_volume) ?? 0,
+        high24h: num(row.high_24h),
+        low24h: num(row.low_24h),
+        ath: num(row.ath),
+        athChangePct: num(row.ath_change_percentage),
+        sparkline7d: Array.isArray(row.sparkline_in_7d?.price)
+          ? row.sparkline_in_7d!.price!.filter(
+              (p): p is number => typeof p === "number" && Number.isFinite(p)
+            )
+          : [],
+        lastUpdated: row.last_updated ?? null,
+      };
     }
     return NextResponse.json({ markets: out });
   } catch (e: any) {

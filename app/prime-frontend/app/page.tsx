@@ -1,5 +1,6 @@
 import { Hero } from "@/components/landing/hero";
 import { Ticker } from "@/components/landing/ticker";
+import { CgGlobalBar } from "@/components/cg-global-bar";
 import {
   ClosingCta,
   Faq,
@@ -20,6 +21,7 @@ export default function Page() {
       <main>
         <Hero />
         <Ticker />
+        <CgGlobalBar />
         <Instructions />
         <Primitives />
         <Safety />

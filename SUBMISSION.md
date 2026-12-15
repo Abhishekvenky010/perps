@@ -109,8 +109,28 @@ Anyone can re-run every one of these. The tests are in the repo.
 - The Pre-Market Sandbox: forced leverage cap, circuit breaker, OI and position caps, isolated collateral, pro-rata withdrawals.
 - Order-book priced markets for app-created tokens: limit-only, last-trade mark, last-trade liquidation, no oracle account.
 - The full terminal UI: on-chain order-book ladder, fill tape, chart, positions, PnL, liquidation price, Maker Desk, Token Studio, Market Studio, Control room.
-- CoinGecko API integration (`/api/coingecko` → CoinGecko `/coins/markets`): server-side allowlisted, cached token logos plus reference spot price, 24h change and market-cap rank shown in the terminal and Market Studio (display only, never settlement).
+- CoinGecko API integration across three server-side routes and every product surface (see below).
 - An audit pass, 37 unit tests, CI, and a production build.
+
+---
+
+## CoinGecko API integration (display-only reference layer)
+
+CoinGecko is woven through every surface of the product as the reference market-data layer, without ever touching settlement. Three server-side Next.js routes proxy CoinGecko with `COINGECKO_API_KEY` kept server-side only — Demo→Pro host fallback, per-IP rate limiting, in-memory TTL cache and silent UI fallback:
+
+| Route | CoinGecko endpoint | Used for |
+| --- | --- | --- |
+| `/api/coingecko` | `/coins/markets` (`sparkline=true`, `24h,7d,30d`) | Allowlisted catalog logos, spot reference price, 24h/7d/30d change, market cap, 24h volume, rank and 7-day sparkline |
+| `/api/coingecko/global` | `/global` | Global market context bar (total market cap, 24h volume, market-cap change, BTC/ETH dominance) on the landing page, terminal and Market Studio |
+| `/api/coingecko/trending` | `/search/trending` | “Trending on CoinGecko” strip in Market Studio as listing inspiration for long-tail tokens |
+
+**Where a judge sees it**
+
+- **Landing page** — CoinGecko reference quote, 24h change, rank and 7-day sparkline beside the Pyth SOL mark, plus the global market context bar.
+- **Terminal** — CoinGecko logos in the switcher and chart header, plus a reference strip with price, 24h/7d change, rank, market cap, volume, 7-day sparkline and **Pyth-vs-spot basis** (shows the on-chain oracle mark against the global spot reference).
+- **Market Studio** — logos and reference quotes with sparklines on listing cards, feed-catalog logos, the global context bar and the trending-coins strip.
+
+**Guardrails:** display-only and never used for settlement (majors settle on Pyth, book-priced markets on the last trade); allowlisted catalog symbols only, with unknown app-created tokens gracefully falling back to gradient badges; `Data by CoinGecko ↗` attribution in the UI; the API key never reaches the browser.
 
 ---
 

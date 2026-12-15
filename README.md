@@ -24,6 +24,11 @@ Built for the *Perps and Prediction Markets* hackathon.
   with a Pyth chart, on-chain order-book ladder, market/limit orders, cancel,
   fill tape, positions, collateral management and a devnet faucet, plus a
   **Market Studio** and an on-chain **Control Room**
+- **CoinGecko reference layer:** server-side `/coins/markets`, `/global` and
+  `/search/trending` routes enrich the landing page, terminal and Market Studio
+  with logos, spot reference quotes, 24h/7d changes, market-cap/volume, rank,
+  7-day sparklines, global market context and trending coins — display only,
+  never used for settlement
 - **Bots:** Pyth price keepers, permissionless cranker, liquidation keeper,
   demo market maker
 
@@ -234,25 +239,52 @@ Keep `keeper/cranker.ts` running so queued maker orders are matched and filled.
 
 ## CoinGecko API integration
 
-CoinGecko is integrated as a server-side market-data enrichment API (display
-only — settlement is always Pyth or the on-chain last trade):
+CoinGecko is the reference market-data layer across the app — **display only**;
+settlement is always Pyth (majors) or the on-chain last trade (book-priced
+markets). All calls go through server-side Next.js routes so
+`COINGECKO_API_KEY` never reaches the browser. Each route tries the Demo host
+(`api.coingecko.com`, `x-cg-demo-api-key`) first and falls back to the Pro host
+(`pro-api.coingecko.com`, `x-cg-pro-api-key`), rate-limits by IP (30 req/min)
+and caches responses in memory.
 
-- **`app/prime-frontend/app/api/coingecko/route.ts`** — a rate-limited,
-  allowlisted Next.js route that calls CoinGecko's
-  [`/coins/markets`](https://docs.coingecko.com/reference/coins-markets) endpoint
-  (`vs_currency=usd&ids=…&price_change_percentage=24h`) with
-  `COINGECKO_API_KEY` (demo key on `api.coingecko.com`, Pro-key fallback on
-  `pro-api.coingecko.com`). Responses are cached in memory for 10 minutes and
-  the key never reaches the browser.
-- **`app/prime-frontend/lib/coingecko.ts`** — the `useCoinGeckoMarkets` hook the
-  client components use to call `/api/coingecko`.
-- **Where it is shown** — the Terminal (coin logos in the market switcher and
-  chart header, plus a live CoinGecko spot price, 24h change and market-cap rank
-  under the market title) and Market Studio (logos and the same CoinGecko
-  reference quote on every listed catalog market card). Unknown/app-created
-  tokens gracefully fall back to gradient letter badges.
+| Route | CoinGecko endpoint | What it adds | Cache |
+| --- | --- | --- | --- |
+| `/api/coingecko?symbols=SOL,BTC` | [`/coins/markets`](https://docs.coingecko.com/reference/coins-markets) (`sparkline=true&price_change_percentage=24h,7d,30d`) | Logo, name, spot reference price, 24h/7d/30d change, market cap, 24h volume, rank, 24h range, ATH and 7-day sparkline for allowlisted catalog assets (`SOL`, `BTC`, `ETH`, `WBTC`, `PYTH`) | 10 min |
+| `/api/coingecko/global` | [`/global`](https://docs.coingecko.com/reference/global) | Total market cap, 24h volume, market-cap change, BTC/ETH dominance, active coin count | 5 min |
+| `/api/coingecko/trending` | [`/search/trending`](https://docs.coingecko.com/reference/search-trending) | Top trending coins as listing inspiration for the long tail | 10 min |
 
-Set `COINGECKO_API_KEY` in `.env` (see `.env.example`).
+**Where it is shown**
+
+- **Landing page** — the SOL-PERP panel shows the CoinGecko reference quote,
+  24h change, rank and 7-day sparkline beside the Pyth mark; the global market
+  context bar sits below the ticker.
+- **Terminal** — CoinGecko logos in the market switcher and chart header; under
+  the market title a reference strip with price, 24h/7d change, rank, market
+  cap, 24h volume, 7-day sparkline and the **Pyth-vs-spot basis** (premium or
+  discount of the on-chain Pyth mark to CoinGecko's spot reference). The global
+  context bar also renders under the terminal header.
+- **Market Studio** — logos and reference quotes with sparklines on catalog
+  listing cards, logos in the feed catalog, the global context bar, and a
+  *Trending on CoinGecko* strip that links long-tail discovery to Token Studio.
+- **Fallbacks** — unknown/app-created tokens are ignored by the route and fall
+  back to deterministic gradient badges; any CoinGecko failure hides the
+  panels silently. Every surface labels the data as reference/display-only —
+  Pyth settles majors, the last trade settles book-priced markets.
+
+**Code**
+
+- `app/prime-frontend/app/api/coingecko/route.ts`, `global/route.ts`,
+  `trending/route.ts` — the three proxying routes.
+- `app/prime-frontend/lib/coingecko-server.ts` — key loading, Demo→Pro fetch
+  fallback, shared rate limiter, TTL cache.
+- `app/prime-frontend/lib/cg-catalog.ts` — allowlist and cache TTL constants.
+- `app/prime-frontend/lib/coingecko.ts` — `useCoinGeckoMarkets`,
+  `useCoinGeckoGlobal`, `useCoinGeckoTrending` client hooks.
+- `app/prime-frontend/components/cg-global-bar.tsx`,
+  `app/prime-frontend/components/cg-sparkline.tsx` — shared display components.
+
+Data is attributed to CoinGecko in the UI (`Data by CoinGecko ↗`, linking to
+coingecko.com). Set `COINGECKO_API_KEY` in `.env` (see `.env.example`).
 
 ---
 

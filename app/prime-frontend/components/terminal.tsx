@@ -11,6 +11,8 @@ import { PriceChart } from "./price-chart";
 import { TradeForm } from "./trade-form";
 import { Symbol } from "./symbol";
 import { TokenBadge, baseSymbol } from "./token-badge";
+import { CgSparkline } from "./cg-sparkline";
+import { CgGlobalBar } from "./cg-global-bar";
 import { useCoinGeckoMarkets } from "@/lib/coingecko";
 import { appendTick, loadTicks, type Tick } from "@/lib/history";
 import {
@@ -48,6 +50,12 @@ const fmt = (n: number, d = 2) =>
     minimumFractionDigits: d,
     maximumFractionDigits: d,
   });
+
+const fmtCompactUsd = (n: number) =>
+  `$${n.toLocaleString("en-US", {
+    notation: "compact",
+    maximumFractionDigits: 2,
+  })}`;
 
 const EMPTY_BOOK: Book = { bids: [], asks: [] };
 
@@ -356,6 +364,12 @@ export default function Terminal() {
       : snapshot?.market.oraclePrice ?? 0);
   // CoinGecko reference quote for catalog assets (display only).
   const cgRef = cgMarkets[baseSymbol(marketRef.pair)];
+  // Basis between the on-chain mark and CoinGecko's spot reference. Shown for
+  // transparency only — Pyth remains the settlement oracle on oracle markets.
+  const cgBasisPct =
+    cgRef && !marketRef.bookPriced && price > 0 && cgRef.price > 0
+      ? ((price - cgRef.price) / cgRef.price) * 100
+      : null;
   const age = oracle
     ? Math.max(0, Math.floor(Date.now() / 1000) - oracle.publishTime)
     : null;
@@ -440,6 +454,8 @@ export default function Terminal() {
             <WalletButton />
           </div>
         </header>
+
+        <CgGlobalBar bare className="mt-3 rounded-xl" />
 
         {staleOracle && (
           <div className="mt-3 rounded-xl border border-amber-400/25 bg-[#1a1608] px-4 py-3 text-[12px] leading-relaxed text-amber-200/90">
@@ -569,10 +585,12 @@ export default function Terminal() {
                     </span>
                   </div>
                   {cgRef && (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-white/35">
-                      <span className="text-[#22f26c]/60">CoinGecko</span>
-                      <span className="pp-mono text-white/55">
-                        ${fmtPrice(cgRef.price)}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-white/35">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-[#22f26c]/15 bg-[#22f26c]/[0.04] px-2 py-0.5">
+                        <span className="text-[#22f26c]/70">CoinGecko</span>
+                        <span className="pp-mono text-white/65">
+                          ${fmtPrice(cgRef.price)}
+                        </span>
                       </span>
                       <span
                         className={`pp-mono ${
@@ -584,10 +602,62 @@ export default function Terminal() {
                         {cgRef.change24h >= 0 ? "▲" : "▼"}{" "}
                         {Math.abs(cgRef.change24h).toFixed(2)}% 24h
                       </span>
+                      {typeof cgRef.change7d === "number" && (
+                        <span
+                          className={`pp-mono ${
+                            cgRef.change7d >= 0
+                              ? "text-[#2ee6a8]"
+                              : "text-[#ff5f7d]"
+                          }`}
+                        >
+                          {cgRef.change7d >= 0 ? "▲" : "▼"}{" "}
+                          {Math.abs(cgRef.change7d).toFixed(2)}% 7d
+                        </span>
+                      )}
                       {cgRef.rank > 0 && (
                         <span className="pp-mono">rank #{cgRef.rank}</span>
                       )}
-                      <span className="text-white/20">display only · never settles</span>
+                      {(cgRef.marketCap ?? 0) > 0 && (
+                        <span className="pp-mono">
+                          mcap {fmtCompactUsd(cgRef.marketCap!)}
+                        </span>
+                      )}
+                      {(cgRef.volume24h ?? 0) > 0 && (
+                        <span className="hidden pp-mono sm:inline">
+                          vol {fmtCompactUsd(cgRef.volume24h!)}
+                        </span>
+                      )}
+                      {cgBasisPct !== null && (
+                        <span>
+                          Pyth vs spot{" "}
+                          <span
+                            className={`pp-mono ${
+                              Math.abs(cgBasisPct) < 0.05
+                                ? "text-white/50"
+                                : cgBasisPct > 0
+                                ? "text-[#2ee6a8]"
+                                : "text-[#ff5f7d]"
+                            }`}
+                          >
+                            {cgBasisPct >= 0 ? "+" : ""}
+                            {cgBasisPct.toFixed(2)}%
+                          </span>
+                        </span>
+                      )}
+                      {cgRef.sparkline7d && cgRef.sparkline7d.length > 1 && (
+                        <span className="inline-flex items-center gap-1.5">
+                          <CgSparkline
+                            points={cgRef.sparkline7d}
+                            width={54}
+                            height={16}
+                            up={(cgRef.change7d ?? cgRef.change24h) >= 0}
+                          />
+                          <span className="text-[9px] text-white/25">7d</span>
+                        </span>
+                      )}
+                      <span className="text-white/20">
+                        display only · never settles
+                      </span>
                     </div>
                   )}
                 </div>
