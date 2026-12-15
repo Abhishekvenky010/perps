@@ -7,6 +7,8 @@ still use the original codename `perpPrime`.)**
 
 Built for the *Perps and Prediction Markets* hackathon.
 
+- **Live demo:** https://paradoxical-tau.vercel.app
+- **90-second video:** [docs/paradoxical-dynamic.mp4](docs/paradoxical-dynamic.mp4)
 - **Live program (devnet):** [`9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T`](https://explorer.solana.com/address/9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T?cluster=devnet)
 - **Markets:** `SOL-PERP` (10x, Pyth-priced) and `APP-PERP` (2x Pre-Market
   Sandbox, priced by its own order book — a token created in Token Studio with
@@ -234,6 +236,14 @@ Keep `keeper/cranker.ts` running so queued maker orders are matched and filled.
 | Quote mint (USDC, 6 dp) | `DT6we1vGczpzKVeogJqn9aPQydgLmxnAeCRiB2a73cMu` |
 | SOL base mint (6 dp) | `9VKhVT9gLwbivmnmvjX4qyEon3DX7bvQuonqHfBFCnH9` |
 | SOL-PERP market | `6zhStXcYkmSt3mxQPaahNvCNwtLrHtRdeqVMBWguUEmN` |
+| SOL-PERP request queue | `8HmYHw8hTxNdf5HxsziBEk4QiZNT5uZxBkNDoMYW6juV` |
+| SOL-PERP event queue | `6zEXB6RukbWhDHHRqowPjPXJkPo38JzXLasCWAV7mK6c` |
+| SOL-PERP bids / asks | `EFgsbHMJUHqUwqjUJBfJut25SycW43aXLUwKC6Ka8Kvq` / `Mr9C82HRBFES7YeKu3G5uoVeGtzN1cq5ksYerDtTQaA` |
+| Pyth SOL/USD push feed | `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` |
+| APP base mint (created in Token Studio style, 6 dp) | `6NJK4EzCvuJBVJSLxQHaXpi4uhfMa3HGkU6Cn73MUpUw` |
+| APP-PERP market (2x, order-book priced, zero feed) | `7o4Qw9aVWptCFsFNrN2AXVHK9osGLAS3tL13E8mURHMM` |
+| APP-PERP request / event queue | `DazZrhAYN4J7ajCkQYD2MRQ3NoVy8g3DbsLWxEmLqFjp` / `DQvNtYQACikwvs5qjw7HpxRkD96pQCSm98EyB5bjN5vc` |
+| APP-PERP bids / asks | `5kxY14jCXG4WEHTdaP5JBcJMTJLSoBdh9quKJMWHvhSD` / `4mFoAPg3xPs8pUW6PDtFHU4RQk3p3BAATZrzp5skcLKe` |
 
 Program last upgraded 2026-12-10 (slot 531596825, tx
 `4AY14Ykj6bdpbWvaqWY5HPDQTe2ohJgPXcvy5rvEzMV8etkvv2J1zAo3LkxuuSB1LgNsGA3ZYA4wbnhnCvTmxr8t`)
@@ -244,14 +254,6 @@ markets migrated 417 → 434 bytes with caps; config migrated 144 → 160 with
 Pre-upgrade ELF backed up off-chain at deploy time. Note: `anchor build`'s
 default sBPF arch (v0/v1) is rejected by devnet's loader-v4 — always build
 with `cargo build-sbf --arch v3` as above (see *Rebuild and redeploy*).
-| SOL-PERP request queue | `8HmYHw8hTxNdf5HxsziBEk4QiZNT5uZxBkNDoMYW6juV` |
-| SOL-PERP event queue | `6zEXB6RukbWhDHHRqowPjPXJkPo38JzXLasCWAV7mK6c` |
-| SOL-PERP bids / asks | `EFgsbHMJUHqUwqjUJBfJut25SycW43aXLUwKC6Ka8Kvq` / `Mr9C82HRBFES7YeKu3G5uoVeGtzN1cq5ksYerDtTQaA` |
-| Pyth SOL/USD push feed | `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` |
-| APP base mint (created in Token Studio style, 6 dp) | `6NJK4EzCvuJBVJSLxQHaXpi4uhfMa3HGkU6Cn73MUpUw` |
-| APP-PERP market (2x, order-book priced, zero feed) | `7o4Qw9aVWptCFsFNrN2AXVHK9osGLAS3tL13E8mURHMM` |
-| APP-PERP request / event queue | `DazZrhAYN4J7ajCkQYD2MRQ3NoVy8g3DbsLWxEmLqFjp` / `DQvNtYQACikwvs5qjw7HpxRkD96pQCSm98EyB5bjN5vc` |
-| APP-PERP bids / asks | `5kxY14jCXG4WEHTdaP5JBcJMTJLSoBdh9quKJMWHvhSD` / `4mFoAPg3xPs8pUW6PDtFHU4RQk3p3BAATZrzp5skcLKe` |
 
 `app/prime-frontend/lib/devnet.json` is the single source of truth used by the
 UI, bots and scripts.

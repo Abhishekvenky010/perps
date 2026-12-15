@@ -18,7 +18,7 @@ Verified end-to-end on devnet (scripts/verify-book-market.ts): an app-created mi
 
 THE DEMO. Connect a devnet wallet, claim test USDC from the faucet, and trade SOL-PERP (live Pyth chart, ladder, positions, PnL). Then open Token Studio, upload a logo, create a token, list it in Market Studio as an order-book market, seed both sides in the Maker Desk, and cross it from the terminal — the first fill becomes the mark, and the liquidator will defend it from there. The recorded walkthrough shows exactly that sequence on devnet.
 
-HONEST LIMITATIONS. Funding accrual is stubbed, fees are zero, close-vs-async-fill has a known race, and last-trade marks can be walked within the breaker band; gap losses are socialized. Not audited — devnet only.
+HONEST LIMITATIONS. Funding is live on Pyth markets (premium-based, clamped per interval) and zero by design on book-priced markets; fees are zero, close-vs-async-fill has a known race, and last-trade marks can be walked within the breaker band; gap losses are socialized. Not audited — devnet only.
 
 Program: 9wBnuWTYWciY6CMoabA4n5NzNEhDhVCBvXcnxj9ugR1T
 Live: https://paradoxical-tau.vercel.app

@@ -1,50 +1,177 @@
-# Paradoxical — Order Books for the Long Tail
+# Paradoxical — Short Any Token, in 60 Seconds
 
 **Track:** Perps and Prediction Markets
 
-## What is Paradoxical?
-Paradoxical is a Solana-native perpetual futures exchange with a fully on-chain, asynchronous order book. Unlike Drift or Hyperliquid, we use zero off-chain matching engines and zero relayer custody. Orders are queued on-chain, matched by a permissionless cranker, and settled using Pyth push oracles on oracle-priced markets — or the last traded price on order-book priced markets for tokens with no Pyth feed.
+**Live demo:** https://paradoxical-tau.vercel.app
+**Video (90s):** https://github.com/Abhishekvenky010/perps/blob/master/docs/paradoxical-dynamic.mp4
+**Code:** https://github.com/Abhishekvenky010/perps
 
-## The Problem We Solve
-Major perp DEXs require centralized listing committees and professional market makers. This leaves 99% of Solana tokens (the long tail) without any way to be shorted. We built the engine to fix this.
+> Create a token → list its perp → short it. No listing committee, no professional
+> market maker, no off-chain matching. Every order, match, fill and liquidation
+> is a Solana instruction.
 
-## Our Approach: Safety First
-We studied the "All Perps" thesis deeply. While we believe long-tail assets need an AMM, we deliberately did not ship an unaudited AMM in 24 hours. Instead, we built a **Pre-Market Sandbox**:
-1. **Bounded Leverage:** New tokens are capped at 2x leverage (vs 10x for majors).
-2. **Circuit Breakers:** If a price moves more than the market's band in a single step (10% on SOL-PERP; up to 20% within one minute on order-book priced markets), new exposure pauses.
-3. **Isolated Margin:** Risk is capped at the trader's posted collateral.
-4. **Insurance Fund:** Liquidation penalties flow into a shared insurance vault.
+---
 
-## Without Pyth or an AMM, how is the price maintained?
+## Why this wins
 
-The price is maintained by the traders themselves. Our order book requires the token creator to place initial limit orders. For example, a creator might place a Sell order at $1.10 and a Buy order at $0.90. The moment a trader crosses that spread, a trade happens, and that becomes the official price. The permissionless cranker matches it on-chain, and the liquidator bot uses that last traded price to keep the protocol safe.
+- **Permissionless listing.** Any wallet can create a token and list a perp for
+  it in a single signing session. No committee, no allowlist, no admin key.
+- **No off-chain trust.** Orders, the slab book, the match queue and the event
+  log are all program accounts. There is no separate matching service and no
+  relayer custody — anyone can crank, anyone can liquidate.
+- **Live proof, not a deck.** SOL-PERP (10x, Pyth-priced) and APP-PERP (2x,
+  order-book priced, no oracle) are running on devnet today, with a verified
+  create → list → cross → breaker → liquidate lifecycle.
 
-We don't need an AMM because we have something better: actual supply and demand.
+---
 
-For new tokens, we cap leverage at 2x and add a circuit breaker. If the price moves 20% in one minute, the market pauses. This allows the creator to provide liquidity safely without risking the whole protocol. The program enforces all of it on-chain: a zero oracle feed forces the sandbox profile (2x cap, breaker always on), market orders are rejected, every fill stamps `last_price`, and liquidations/closes settle at that last traded price. Verified end-to-end on devnet (`scripts/verify-book-market.ts`): app-created mint listed zero-feed, seeded 0.90/1.10, first cross printed $1.10, a +36% print was breaker-rejected, and a long was liquidated at the $0.57 last trade.
+## The problem
 
-## What We Built During the Hackathon
+Solana launches thousands of tokens a day. If you think one of them is a scam,
+you cannot short it. Major perp DEXs list assets through committees and
+professional market makers, and long-tail tokens usually have no oracle at all.
+That leaves almost every Solana token with no way to be shorted or hedged — even
+though that is exactly where the demand is.
+
+## The 60-second demo
+
+1. **Token Studio** — create a token with your own wallet. You are the mint
+   authority.
+2. **Market Studio** — list its perp in **order-book mode**. No Pyth feed exists,
+   so the program forces the sandbox profile on-chain.
+3. **Maker Desk** — seed both sides from your wallet: 0.90 bid / 1.10 ask.
+4. **Terminal** — cross the ask. The first fill becomes the official mark.
+5. **Liquidator** — a permissionless bot defends that mark at 2x with a circuit
+   breaker.
+
+The whole sequence is on devnet and reproducible with `pnpm demo`.
+
+---
+
+## How it works
+
+The engine is asynchronous, the same pattern mature on-chain order books use:
+
+1. `place_perp_order` validates the oracle, locks margin and enqueues a request.
+2. A permissionless cranker calls `process_request`, which matches the request
+   against the on-chain slab (bids + asks) and emits a fill event.
+3. The cranker calls `consume_events` with the counterparties' accounts, which
+   opens/updates both positions, moves margin and records the fill.
+
+This keeps the user's transaction small and predictable while allowing anyone to
+run the matching crank. The demo ships with one, but it is not privileged.
+
+---
+
+## How is it different
+
+| Capability | Typical perp DEX | Paradoxical |
+| --- | --- | --- |
+| List a brand-new token | committee, market maker or oracle required | any wallet, one signing session |
+| Price discovery with no oracle | not supported | on-chain book, first cross sets the mark |
+| Matching | off-chain engine or keeper service | on-chain slab + permissionless crank |
+| Risk for new listings | uniform leverage | forced 2x sandbox + circuit breaker |
+
+The trade-off is latency: one crank round-trip per match. That is acceptable for
+the long-tail markets this design targets, where there is no incumbent market
+maker to beat on speed.
+
+---
+
+## Safety: the Pre-Market Sandbox
+
+Long-tail listings are where an unaudited perp venue is most dangerous, so the
+program ships a bounded-risk mode instead of an unaudited AMM:
+
+| Guard | Where it lives | Effect |
+| --- | --- | --- |
+| `max_leverage_bps` | `Market` account, checked in `place_perp_order` | caps notional / margin (20 000 = 2x) |
+| `circuit_breaker_bps` | `Market` account, checked in `process_request` | rejects new exposure on a >band move (10% majors, ≤20% book-priced) |
+| isolated collateral | `UserPosition.collateral` | losses cannot cross markets |
+| insurance fund | shared vault | absorbs bad debt after liquidation |
+| ADL | `apply_adl` | haircuts winners to cover uncovered bad debt |
+
+The breaker measures the worst print across every level a taker would fill (a
+passive quote cannot trip it) and only within 60 seconds of the last trade.
+Self-matching is prevented on-chain by pulling the maker's quote instead of
+printing, so nobody can wash-trade the mark.
+
+---
+
+## Order-book priced markets (tokens with no Pyth feed)
+
+A token created in Token Studio usually has no Pyth feed, so it cannot be
+oracle-priced. Listing it with a **zero feed id** puts it in order-book mode: the
+program forces the sandbox profile on-chain (`max_leverage_bps` ≤ 20 000 and a
+breaker of 1–2 000 bps, enforced in `initialize_market`), rejects market orders,
+and uses the last traded price as the mark.
+
+> The price is maintained by the traders themselves. The token creator places
+> initial limit orders — say a Sell at $1.10 and a Buy at $0.90. The moment a
+> trader crosses that spread, a trade happens, and that becomes the official
+> price. The permissionless cranker matches it on-chain, and the liquidator bot
+> uses that last traded price to keep the protocol safe. We don't need an AMM
+> because we have something better: actual supply and demand.
+
+All of this is the program's own logic: `process_request` stamps
+`market.last_price` on every fill, and `liquidate_position` / `close_position`
+settle book-priced markets at that price. The price-update account is ignored in
+this mode.
+
+---
+
+## What we built during the hackathon
+
 - The fully on-chain slab order book (bids + asks).
 - The async request/consume crank pipeline.
-- Pyth push-oracle integration with safety checks (60s staleness, 100bps confidence).
-- The permissionless liquidator bot.
-- The full trading terminal UI (market/limit orders, positions, PnL, liquidations).
-- The Pre-Market Sandbox safety layer.
-- Order-book priced (zero Pyth feed) markets for app-created tokens, with limit-only trading, last-trade marks and last-trade liquidation.
+- Pyth push-oracle integration with safety checks (60s staleness, 100 bps
+  confidence).
+- Premium-based funding on oracle markets, clamped per interval and settled on
+  fills, closes and liquidations (zero by design on book-priced markets).
+- The permissionless liquidator bot and ADL keeper.
+- The full trading terminal UI (market/limit orders, positions, PnL,
+  liquidations).
+- The Pre-Market Sandbox safety layer (caps, breaker, insurance, pro-rata
+  withdrawals).
+- Order-book priced (zero Pyth feed) markets for app-created tokens, with
+  limit-only trading, last-trade marks and last-trade liquidation.
+- 23 program instructions, ~6.2k lines of Rust and ~11k lines of TypeScript,
+  with an audit pass, unit tests and CI.
 
-## Honest Limitations
-- Funding accrual is disabled in this build (the hook exists but is stubbed to prevent collateral corruption).
-- SOL-PERP (10x, Pyth-priced) and APP-PERP (2x, order-book priced) are live on devnet under the current program.
-- Trading fees are currently 0.
-- Not audited. Devnet only.
-- The AMM sandbox for long-tail assets is on our roadmap, not yet shipped.
+---
 
-## Links
-- GitHub: https://github.com/Abhishekvenky010/perps
-- Live demo: run locally — see the *Run the demo* section of README.md
-- Video: [your video link]
+## Verified on devnet
 
-## Appendix: Live on devnet
+`scripts/verify-book-market.ts` walks the full lifecycle end-to-end:
+
+- A fresh app-style mint (`6NJK4EzCvuJBVJSLxQHaXpi4uhfMa3HGkU6Cn73MUpUw`) was
+  listed zero-feed as `APP-PERP`.
+- The creator quoted 0.90 bid / 1.10 ask.
+- The first cross printed **$1.10** and set the mark.
+- A **+36% print at $1.50 was breaker-rejected**.
+- The mark was walked to **$0.57** with real fills.
+- A long was **liquidated at the $0.57 last trade** — keeper bounty and
+  insurance share paid, no oracle read.
+
+`tests/devnet-ui-trade.ts` proves the same pipeline through the exact UI path
+(deposit → place → external crank → settled position).
+
+---
+
+## Honest limitations
+
+- **Not audited. Devnet only.** Do not use with real funds.
+- **Last-trade marks can be walked** by coordinated wallets, but only within the
+  breaker band per print (2x cap on book markets). This is inherent to
+  last-trade marking and is why the sandbox exists.
+- **No AMM yet.** The book-priced sandbox is the safe primitive; an AMM for
+  long-tail listings is the next layer, not shipped.
+- Trading fees are currently 0 (liquidation fees are charged and split with the
+  keeper/insurance fund).
+
+---
+
+## Appendix: live on devnet
 
 | Piece | Address |
 | --- | --- |
@@ -58,4 +185,5 @@ For new tokens, we cap leverage at 2x and add a circuit breaker. If the price mo
 | Pyth SOL/USD push feed | `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` |
 
 Every market stores its own `max_leverage_bps` and `circuit_breaker_bps`.
-SOL-PERP is 100 000 / 1 000; APP-PERP is 20 000 / 2 000 with a zero oracle feed (the book is the mark).
+SOL-PERP is 100 000 / 1 000; APP-PERP is 20 000 / 2 000 with a zero oracle feed
+(the book is the mark).

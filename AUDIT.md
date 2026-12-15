@@ -5,6 +5,14 @@
 **Status:** devnet-only, unaudited.
 **Verdict:** the engine is real (zero-copy slab, request/event queues, async settlement, working UI), but it is **not safe to hold real money and not yet a business**. Three things block product-market fit: the protocol can be drained, it has no risk/admin controls, and it earns zero revenue.
 
+**Status after hardening (commit `8844bdc`, same day):** findings 3 (admin
+surface), 4 (pro-rata withdrawals), 6 (funding) and 10 (open-interest tracking)
+were fixed. Findings 1 and 2 are bounded by per-market open-interest and
+per-trader notional caps, the insurance backstop, ADL and pro-rata claims, but
+not eliminated. Findings 5 (sync close vs async fill) and 7 (zero trading fees)
+remain open. The live limitation list is maintained in README → *Scope and
+honest limitations*.
+
 ---
 
 ## Severity summary
