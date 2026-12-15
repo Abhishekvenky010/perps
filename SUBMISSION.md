@@ -6,7 +6,7 @@ An on-chain perp venue where any wallet can list a market, seed it, and trade it
 
 - **Live demo:** https://paradoxical-tau.vercel.app
 - **Book-priced market (works with no oracle):** https://paradoxical-tau.vercel.app/app?market=7o4Qw9aVWptCFsFNrN2AXVHK9osGLAS3tL13E8mURHMM
-- **Video (~2 min):** https://github.com/Abhishekvenky010/perps/blob/master/docs/paradoxical-dynamic.mp4
+- **Video walkthrough:** https://www.loom.com/share/a896c7bde9544900b53957d741d4033b
 - **Code:** https://github.com/Abhishekvenky010/perps
 
 > **To trade the hosted demo:** use the faucet in the app, then connect. Orders are matched by a permissionless cranker (`pnpm cranker`); a self-hosted `pnpm demo` always runs one. The book-priced link above needs no Pyth feed.

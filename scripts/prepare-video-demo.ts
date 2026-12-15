@@ -1,6 +1,6 @@
 /**
  * Stages the complete demo workflow on devnet so it can be screen-recorded
- * in one take (see DEMO_SCRIPT.md):
+ * in one take:
  *
  *   1. Create a new token (PRDX) — same txs Token Studio sends, wallet-signed
  *   2. List it order-book priced (zero feed, 2x sandbox) in Market Studio terms
