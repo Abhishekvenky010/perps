@@ -2,10 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { PublicKey } from "@solana/web3.js";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletButton } from "./wallet-button";
 import { FEED_CATALOG } from "@/lib/markets";
+import { connection } from "@/lib/perp";
 import { listMarket } from "@/lib/launch";
+import { fetchTokenSymbol, SYMBOL_MAX } from "@/lib/token";
 
 type Props = {
   listedPairs: Set<string>;
@@ -35,7 +38,11 @@ export default function ListMarketForm({
 
   const [feedId, setFeedId] = useState(selectedFeed ?? "");
   const [bookPriced, setBookPriced] = useState(false);
-  const [pair, setPair] = useState("SOL-PERP");
+  // Empty until we know the token: a book-priced listing must not inherit a
+  // Pyth pair label like SOL-PERP, which belongs to a different asset.
+  const [pair, setPair] = useState("");
+  // Set once the user types a label, so the symbol lookup never overwrites it.
+  const [pairTouched, setPairTouched] = useState(false);
   const [useExistingMint, setUseExistingMint] = useState(false);
   const [baseMint, setBaseMint] = useState("");
   const [maxLeverage, setMaxLeverage] = useState<(typeof CAPS)[number]>(2);
@@ -52,24 +59,11 @@ export default function ListMarketForm({
     createdMint: boolean;
   } | null>(null);
 
+  // Applied first so a deep link handled in the same effect flush (below) wins:
+  // effects run in declaration order, and this one would otherwise reset the
+  // label of a token opened from the Token Studio to the default Pyth pair.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const mint = params.get("mint");
-    if (mint) {
-      const requestedPair = params.get("pair")?.toUpperCase() ?? "";
-      setBookPriced(true);
-      setMaxLeverage(2);
-      setUseExistingMint(true);
-      setBaseMint(mint.trim());
-      setPair(
-        /^[A-Z0-9][A-Z0-9-]{1,15}$/.test(requestedPair)
-          ? requestedPair
-          : "TOKEN-PERP"
-      );
-    }
-  }, []);
-
-  useEffect(() => {
+    if (bookPriced) return;
     if (selectedFeed) {
       setFeedId(selectedFeed);
       const next = FEED_CATALOG.find((f) => f.id === selectedFeed);
@@ -87,12 +81,64 @@ export default function ListMarketForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedFeed, listedPairs]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const mint = params.get("mint");
+    if (mint) {
+      const requestedPair = params.get("pair")?.toUpperCase() ?? "";
+      setBookPriced(true);
+      setMaxLeverage(2);
+      setUseExistingMint(true);
+      setBaseMint(mint.trim());
+      // An explicit pair from the Token Studio wins; otherwise leave it empty
+      // and let the on-chain symbol lookup below fill it in.
+      if (/^[A-Z0-9][A-Z0-9-]{1,15}$/.test(requestedPair)) {
+        setPair(requestedPair);
+        setPairTouched(true);
+      }
+    }
+  }, []);
+
+  // Label a book-priced market from the token itself: read the mint's Metaplex
+  // symbol and derive `SYMBOL-PERP`. Falls back to leaving the field blank
+  // when the mint has no metadata, so a wrong label never ships.
+  useEffect(() => {
+    if (!bookPriced || pairTouched) return;
+    const raw = baseMint.trim();
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(raw)) {
+      setPair("");
+      return;
+    }
+    let alive = true;
+    fetchTokenSymbol(connection, new PublicKey(raw))
+      .then((symbol) => {
+        if (!alive || pairTouched) return;
+        if (!symbol) {
+          setPair("");
+          return;
+        }
+        setPair(`${symbol.slice(0, SYMBOL_MAX).toUpperCase()}-PERP`);
+      })
+      .catch(() => {
+        /* leave the label for the user */
+      });
+    return () => {
+      alive = false;
+    };
+    // `pairTouched` is intentionally read, not depended on: once true this
+    // effect is a no-op and re-running would only fight the user.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookPriced, baseMint, pairTouched]);
+
   const pickFeed = (id: string) => {
     setBookPriced(false);
     setFeedId(id);
     onSelectFeed?.(id);
     const next = FEED_CATALOG.find((f) => f.id === id);
-    if (next) setPair(`${next.symbol}-PERP`);
+    if (next) {
+      setPair(`${next.symbol}-PERP`);
+      setPairTouched(false);
+    }
   };
 
   const pickPriceSource = (book: boolean) => {
@@ -101,12 +147,17 @@ export default function ListMarketForm({
       setMaxLeverage(2);
       setFeedId("0".repeat(64));
       setUseExistingMint(true);
+      // Do not carry the Pyth feed's label over to a different token; the
+      // symbol lookup fills this in once a mint is known.
+      setPair("");
+      setPairTouched(false);
     } else {
       const first =
         FEED_CATALOG.find((f) => !listedPairs.has(`${f.symbol}-PERP`)) ??
         FEED_CATALOG[0];
       setFeedId(first.id);
       setPair(`${first.symbol}-PERP`);
+      setPairTouched(false);
     }
   };
 
@@ -268,19 +319,20 @@ export default function ListMarketForm({
               Pair label
             </span>
             <span className="text-[10px] text-white/25">
-              {pair.length}/16
+              {bookPriced && !pair ? "reading token…" : `${pair.length}/16`}
             </span>
           </div>
           <input
             value={pair}
-            onChange={(e) =>
+            onChange={(e) => {
+              setPairTouched(true);
               setPair(
                 e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "")
-              )
-            }
+              );
+            }}
             maxLength={16}
             className={`${inputClass} pp-mono`}
-            placeholder="BTC-PERP"
+            placeholder={bookPriced ? "ABC-PERP" : "BTC-PERP"}
           />
         </label>
 
@@ -300,12 +352,20 @@ export default function ListMarketForm({
             </button>
           </div>
           {useExistingMint ? (
-            <input
-              value={baseMint}
-              onChange={(e) => setBaseMint(e.target.value.trim())}
-              className={`${inputClass} pp-mono`}
-              placeholder="mint address from the Token Studio"
-            />
+            <>
+              <input
+                value={baseMint}
+                onChange={(e) => setBaseMint(e.target.value.trim())}
+                className={`${inputClass} pp-mono`}
+                placeholder="mint address from the Token Studio"
+              />
+              {bookPriced && (
+                <p className="mt-1.5 text-[10.5px] text-white/30">
+                  The pair label is read from this token&apos;s on-chain
+                  metadata. Edit it yourself if the mint has no symbol.
+                </p>
+              )}
+            </>
           ) : (
             <div className="flex h-10 items-center rounded-lg border border-white/[0.06] bg-black/20 px-3 text-[11.5px] text-white/35">
               A fresh 6-decimal SPL mint is created and becomes the market

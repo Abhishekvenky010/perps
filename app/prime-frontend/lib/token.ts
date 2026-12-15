@@ -60,6 +60,39 @@ export const metadataAddress = (mint: PublicKey) =>
     TOKEN_METADATA_PROGRAM_ID
   )[0];
 
+/**
+ * On-chain symbol for a mint created in the Token Studio.
+ *
+ * Metadata is `key: u8, update_authority: 32, mint: 32, name: String,
+ * symbol: String, uri: String, ...` where String is a u32 LE length plus
+ * bytes. Returns null when the mint has no Metaplex account (a plain SPL mint),
+ * so callers can fall back to asking the user for a label.
+ */
+export async function fetchTokenSymbol(
+  connection: Connection,
+  mint: PublicKey
+): Promise<string | null> {
+  try {
+    const info = await connection.getAccountInfo(metadataAddress(mint));
+    if (!info) return null;
+    let offset = 1 + 32 + 32;
+    const readString = () => {
+      const len = info.data.readUInt32LE(offset);
+      offset += 4;
+      const value = info.data
+        .subarray(offset, offset + len)
+        .toString("utf8");
+      offset += len;
+      return value;
+    };
+    readString(); // name
+    const symbol = readString().replace(/\0/g, "").trim();
+    return symbol || null;
+  } catch {
+    return null;
+  }
+}
+
 /** Compact JSON metadata, inlined as a data URI when it fits the 200-byte cap. */
 export function buildMetadataUri(draft: TokenDraft): string {
   if (draft.metadataUri?.trim()) return draft.metadataUri.trim();
