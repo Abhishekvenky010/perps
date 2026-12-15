@@ -46,6 +46,7 @@ export function AccountPanel({
   maintenanceBps,
   connected,
   busy,
+  paused = false,
   onClose,
   onDeposit,
   onWithdraw,
@@ -57,6 +58,8 @@ export function AccountPanel({
   maintenanceBps: number;
   connected: boolean;
   busy: boolean;
+  /** The market's price feed is stale, so the program will reject a close. */
+  paused?: boolean;
   onClose: () => void;
   onDeposit: (amount: number) => void;
   onWithdraw: (amount: number) => void;
@@ -214,11 +217,12 @@ export function AccountPanel({
             </div>
 
             <button
-              disabled={busy}
+              disabled={busy || paused}
               onClick={onClose}
+              title={paused ? "Price feed is stale; the program rejects closes" : undefined}
               className="mt-4 h-10 w-full rounded-lg border border-white/[0.09] bg-white/[0.04] text-xs font-semibold text-white/85 hover:border-rose-500/40 hover:bg-[#ff5f7d]/10 hover:text-rose-200 disabled:opacity-40"
             >
-              Close position at market
+              {paused ? "Close paused — stale feed" : "Close position at market"}
             </button>
           </>
         )}

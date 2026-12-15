@@ -356,6 +356,12 @@ export default function Terminal() {
   const age = oracle
     ? Math.max(0, Math.floor(Date.now() / 1000) - oracle.publishTime)
     : null;
+  // The program rejects any price update older than this (`MAX_PRICE_AGE` in
+  // oracle.rs), which surfaces as a bare PriceTooOld error. Flag it in the UI
+  // so a stalled feed reads as a paused market, not a broken one.
+  const maxPriceAge = 60;
+  const staleOracle =
+    !marketRef.bookPriced && age !== null && age > maxPriceAge;
   const prev = history.length > 1 ? history[history.length - 2].p : price;
   const delta = price - prev;
   const up = delta >= 0;
@@ -431,6 +437,17 @@ export default function Terminal() {
             <WalletButton />
           </div>
         </header>
+
+        {staleOracle && (
+          <div className="mt-3 rounded-xl border border-amber-400/25 bg-[#1a1608] px-4 py-3 text-[12px] leading-relaxed text-amber-200/90">
+            <span className="font-semibold">Price feed stale — market paused.</span>{" "}
+            The Pyth update is {age}s old and the program rejects anything past{" "}
+            {maxPriceAge}s, so new orders, fills and liquidations on{" "}
+            {marketRef.pair} will fail until the feed refreshes. This is a
+            feed-side outage, not a contract error. Markets without an oracle
+            (order-book priced) are unaffected.
+          </div>
+        )}
 
         {/* market switcher — every market here was created permissionlessly */}
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -671,7 +688,11 @@ export default function Terminal() {
                 maintenanceBps={maintenanceBps}
                 initialBps={initialBps}
                 bookPriced={marketRef.bookPriced}
-                disabled={!connected || (!oracle && !marketRef.bookPriced)}
+                disabled={
+                  !connected ||
+                  staleOracle ||
+                  (!oracle && !marketRef.bookPriced)
+                }
                 busy={busy !== null}
                 onTrade={handleTrade}
               />
@@ -684,6 +705,7 @@ export default function Terminal() {
               maintenanceBps={maintenanceBps}
               connected={connected}
               busy={busy !== null}
+              paused={staleOracle}
               onClose={handleClose}
               onDeposit={handleDeposit}
               onWithdraw={handleWithdraw}
